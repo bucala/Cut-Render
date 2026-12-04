@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'wouter';
-import { ArrowDown, ArrowUp, Bold, Copy, Eye, EyeOff, ImagePlus, Italic, Loader2, LogIn, Trash2, Type } from 'lucide-react';
+import { ArrowDown, ArrowUp, Bold, Copy, Eye, EyeOff, FlipHorizontal2, ImagePlus, Italic, Loader2, LogIn, Trash2, Type } from 'lucide-react';
 import { ARTWORK_FONTS, artworkHref, artworkImageFailed, type ArtworkLayer, type PanelId, type PrintPanel } from '@/engine';
 import { Slider } from '@/components/ui/slider';
 import { ARTWORK_ACCEPT } from '@/lib/upload';
@@ -160,6 +160,29 @@ export function ArtworkPanel({ panels, layers, onChange, selectedId, onSelect, a
           )}
           {sel.kind === 'image' && (
             <Num id="layer-width" label="Šírka" unit="mm" value={sel.width} min={5} max={Math.round((selPanel ? selPanel.bounds.maxX - selPanel.bounds.minX : 700) * 1.2)} onChange={(v) => patch(sel.id, { width: v })} />
+          )}
+          <div className="flex flex-wrap gap-1.5 mb-3" role="group" aria-label="Úpravy potlače">
+            <button onClick={() => patch(sel.id, { mirror: !sel.mirror })} aria-pressed={!!sel.mirror} data-testid="button-layer-mirror"
+              className={cn('inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs rounded-md border', sel.mirror && 'bg-primary/10 border-primary')}><FlipHorizontal2 className="w-3.5 h-3.5" />Zrkadliť</button>
+            {sel.kind === 'image' && <>
+              <button onClick={() => patch(sel.id, { invert: !sel.invert })} aria-pressed={!!sel.invert} data-testid="button-layer-invert"
+                className={cn('px-2.5 py-1.5 text-xs rounded-md border', sel.invert && 'bg-primary/10 border-primary')}>Invertovať</button>
+              <button onClick={() => patch(sel.id, { halftone: !sel.halftone })} aria-pressed={!!sel.halftone} data-testid="button-layer-halftone"
+                className={cn('px-2.5 py-1.5 text-xs rounded-md border', sel.halftone && 'bg-primary/10 border-primary')}>Raster</button>
+            </>}
+          </div>
+          {sel.kind === 'image' && (
+            <>
+              <Num id="layer-hue" label="Odtieň" unit="°" value={Math.round(sel.hue ?? 0)} min={-180} max={180} onChange={(v) => patch(sel.id, { hue: v || undefined })} />
+              <Num id="layer-saturation" label="Sýtosť" unit="%" value={Math.round((sel.saturation ?? 1) * 100)} min={0} max={200} onChange={(v) => patch(sel.id, { saturation: v === 100 ? undefined : v / 100 })} />
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <span className="text-xs text-muted-foreground">Vyplniť farbou</span>
+                <div className="flex items-center gap-2">
+                  {sel.fill && <button onClick={() => patch(sel.id, { fill: undefined })} className="text-[11px] text-primary underline underline-offset-2" data-testid="button-layer-fill-clear">Zrušiť</button>}
+                  <input type="color" value={sel.fill ?? '#ffffff'} onChange={(e) => patch(sel.id, { fill: e.target.value })} className="w-7 h-7 rounded bg-transparent cursor-pointer" data-testid="input-layer-fill" />
+                </div>
+              </div>
+            </>
           )}
           <div className="text-xs text-muted-foreground mb-1.5">Diel</div>
           <select value={sel.panel} onChange={(e) => { const p = panels.find((x) => x.id === e.target.value); if (p) patch(sel.id, { panel: p.id, x: p.anchor.x, y: p.anchor.y }); }} data-testid="select-layer-panel"

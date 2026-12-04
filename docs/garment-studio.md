@@ -86,6 +86,25 @@ Viewer používa procedurálne HDR prostredie, predvolene `studio`, expozíciu 1
 lineárny výpočet osvetlenia a sRGB výstup. Path tracer má 6 odrazov a výstup
 Studio Render sa počíta samostatne v rozlíšení 3840 × 2160.
 
+## Potlač na lemovke, úpravy obrázkov a umytá látka
+
+- **Lemovka výstrihu** je teraz dvojica dielov (predná a zadná polovica), každá s vlastným
+  tlačiteľným panelom `neckF` / `neckB`. Os x = 0 je stred výstrihu, y ide od zhybu (horná
+  hrana goliera) po okraj prišitia. Dĺžka panela je dĺžka výstrihu × 0,86 (naťahovanie rebra).
+  Potlač sa v 3D obtáča okolo rebrového goliera, zadná polovica sa číta zozadu. Mikina
+  (kapucňa) lemovku netlačí.
+- **Úpravy obrázkov** v karte Dizajn: zrkadliť (aj text), invertovať, odtieň (±180°), sýtosť
+  (0 – 200 %), vyplniť farbou a raster. Spracované pixely (max. 1536 px, cache 12 položiek)
+  používa 3D náhľad aj SVG/PDF export, takže všetky výstupy sú zhodné. DXF potlač nemá.
+- **Umytie látky** (Materiál → Vzhľad, `wash`): veľké vyblednuté škvrny a jemné vlákna na
+  dlaždici 0,4 m. Mapa je v priemere tmavšia a základná farba sa o rovnaký podiel zosvetlí,
+  takže priemerná farba ostáva a vyblednuté miesta môžu byť svetlejšie (aj na čiernej látke).
+- **Pozadie a svetlo** (Render → Odevné štúdio): sila a otočenie HDRI, jas pozadia, kontrast
+  svetla na pozadí a invertovanie smeru svetla (zrkadlí hlavné, výplňové, zadné svetlo aj
+  vzory listov a okna). „Uložiť ako predvolené“ uloží nastavenie do `localStorage`; použije sa
+  v nových projektoch, ktoré ešte nemajú vlastné nastavenie.
+- Nové predvoľby umiestnenia: spodok vpredu / vzadu, lem rukáva, predný a zadný golier.
+
 ## Látka a obmedzenia
 
 Predvolená normal mapa úpletu má 1024² pixelov na dlaždicu 128 mm, melír má 512² pixelov.

@@ -2,6 +2,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Viewer } from '../src/engine/viewer';
+import { primeArtworkImage } from '../src/engine/artwork';
 import { buildGarmentObject, defaultGarmentParams, type GarmentId, type GarmentObjectOptions, type GarmentParams } from '../src/engine/apparel';
 
 function EngineQA() {
@@ -25,6 +26,12 @@ function EngineQA() {
     setViewer(v);
     Object.assign(window, { garmentQA: {
       viewer: v,
+      /** Register a local image as an uploaded print (`/objects/<name>`), resolved once decoded. */
+      prime: (name: string, dataUrl: string) => new Promise<void>((resolve) => {
+        const img = new Image();
+        img.onload = () => { primeArtworkImage(`/objects/${name}`, img); resolve(); };
+        img.src = dataUrl;
+      }),
       build: (id: GarmentId, options: GarmentObjectOptions = {}, params: Partial<GarmentParams> = {}) => {
         const start = performance.now();
         const obj = buildGarmentObject({ ...defaultGarmentParams(id), ...params }, 'cotton-jersey', { hanger: true, presentation: 'marketing', ...options });

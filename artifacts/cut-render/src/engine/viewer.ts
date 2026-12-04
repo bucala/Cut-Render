@@ -24,6 +24,18 @@ export const ENVIRONMENTS: EnvironmentInfo[] = [
   { id: 'night', label: 'Nočný showroom', description: 'Tmavá miestnosť s dramatickými svetelnými pásmi.' },
 ];
 
+/** Studio look controls shared by the garment studio panel and the viewer. */
+export interface StudioLook {
+  hdriIntensity: number;
+  /** degrees around the vertical axis */
+  hdriRotation: number;
+  backdropBrightness: number;
+  backdropContrast: number;
+  invertLight: boolean;
+}
+
+export const DEFAULT_STUDIO_LOOK: StudioLook = { hdriIntensity: 1, hdriRotation: 0, backdropBrightness: 1, backdropContrast: 1, invertLight: false };
+
 export interface ViewerStats {
   pathTracingAvailable: boolean;
   mode: 'raster' | 'pathtracing';
@@ -297,6 +309,7 @@ export class Viewer {
   private garmentStage = new GarmentStage();
   private envId: EnvironmentId = 'studio';
   private presentation: GarmentPresentation = 'realistic';
+  private studioLook: StudioLook = { ...DEFAULT_STUDIO_LOOK };
   private pathTracingEnabled = true;
   private maxSamples = 256;
   private autoRotate = false;
@@ -448,7 +461,7 @@ export class Viewer {
     this.transitionStyle = {
       ground: this.groundMat.color.clone(), key: this.keyLight.color.clone(), keyPosition: this.keyLight.position.clone(),
       roughness: this.groundMat.roughness, metalness: this.groundMat.metalness, clearcoat: this.groundMat.clearcoat,
-      keyIntensity: this.keyLight.intensity, envIntensity: this.scene.environmentIntensity,
+      keyIntensity: this.keyLight.intensity, envIntensity: this.scene.environmentIntensity / Math.max(0.001, this.studioLook.hdriIntensity),
     };
     this.envId = id;
     this.applyEnvironment();
@@ -546,6 +559,23 @@ export class Viewer {
   }
 
   /** Tone-mapping exposure, default 1 */
+  /** Studio adjustments: HDRI strength and rotation, backdrop brightness / contrast, mirrored light. */
+  setStudioLook(look: Partial<StudioLook>): void {
+    this.studioLook = { ...this.studioLook, ...look };
+    const rot = THREE.MathUtils.degToRad(this.studioLook.hdriRotation);
+    this.scene.environmentRotation.set(0, rot, 0);
+    this.scene.backgroundRotation.set(0, rot, 0);
+    if (!this.transition) this.scene.environmentIntensity = ENV_SPECS[this.envId].envIntensity * this.studioLook.hdriIntensity;
+    this.garmentStage.setLook({
+      brightness: this.studioLook.backdropBrightness,
+      contrast: this.studioLook.backdropContrast,
+      invert: this.studioLook.invertLight,
+    });
+    this.pathTracer?.reset();
+    this.invalidate();
+    this.touch();
+  }
+
   setExposure(value: number): void {
     this.renderer.toneMappingExposure = Math.max(0.05, value);
     this.pathTracer?.reset();
@@ -796,7 +826,7 @@ export class Viewer {
     const spec = ENV_SPECS[this.envId];
     const env = buildEnvTexture(this.envId);
     this.scene.environment = env;
-    this.scene.environmentIntensity = spec.envIntensity;
+    this.scene.environmentIntensity = spec.envIntensity * this.studioLook.hdriIntensity;
     this.scene.background = new THREE.Color(spec.background);
     this.groundMat.color.set(spec.ground.color);
     this.groundMat.roughness = spec.ground.roughness;
@@ -885,7 +915,7 @@ export class Viewer {
       this.keyLight.intensity = THREE.MathUtils.lerp(from.keyIntensity, spec.key.intensity, blend);
       const target = dirFromAzEl(spec.key.az, Math.max(spec.key.el, 12)).multiplyScalar(this.radius * 6);
       this.keyLight.position.lerpVectors(from.keyPosition, target, blend);
-      this.scene.environmentIntensity = THREE.MathUtils.lerp(from.envIntensity, spec.envIntensity, blend);
+      this.scene.environmentIntensity = THREE.MathUtils.lerp(from.envIntensity, spec.envIntensity, blend) * this.studioLook.hdriIntensity;
       this.needsRaster = true;
       if (t === 1) {
         this.scene.environment = buildEnvTexture(this.envId);

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { hangerHeight, hangerDepth, settleCloth, type ClothPanel, type ClothSupport } from './cloth-drape';
 import { cornerRounder, lockstitchGeometry, sleeveSideClearance, weldClosedSeams } from './garment-finishing';
-import { applyFabricDetail, applyHeather } from './fabric-detail';
+import { applyFabricDetail, applyHeather, applyWash } from './fabric-detail';
 import type { CutPlan, PlanLabel, PlanPath, PlanPiece, Point } from './types';
 import { bezier, boundsOf, centroid, mirrorX, pieceColor, polygonArea, polylineLength, rotatePoints, translatePoints } from './geom';
 import { createPhysicalMaterial } from './materials';
@@ -21,7 +21,7 @@ export interface GarmentTemplate {
 }
 
 export const GARMENT_TEMPLATES: GarmentTemplate[] = [
-  { id: 'tshirt', name: 'Tričko', description: 'Tričko s okrúhlym výstrihom a všitými rukávmi.', pieces: ['Predný diel', 'Zadný diel', 'Rukáv ×2', 'Lemovka výstrihu'], hasSleeves: true },
+  { id: 'tshirt', name: 'Tričko', description: 'Tričko s okrúhlym výstrihom a všitými rukávmi.', pieces: ['Predný diel', 'Zadný diel', 'Rukáv ×2', 'Lemovka výstrihu – predná', 'Lemovka výstrihu – zadná'], hasSleeves: true },
   { id: 'hoodie', name: 'Mikina s kapucňou', description: 'Mikina cez hlavu s dvojdielnou kapucňou a klokaním vreckom.', pieces: ['Predný diel', 'Zadný diel', 'Rukáv ×2', 'Kapucňa ×2', 'Vrecko', 'Manžeta ×2', 'Pás'], hasSleeves: true },
   { id: 'trousers', name: 'Nohavice', description: 'Nohavice s rovnými nohavicami a pásom.', pieces: ['Predná nohavica ×2', 'Zadná nohavica ×2', 'Pás'], hasSleeves: false },
   { id: 'skirt', name: 'A-línia sukňa', description: 'Rozšírená sukňa v tvare A s pásom.', pieces: ['Predný diel', 'Zadný diel', 'Pás'], hasSleeves: false },
@@ -354,18 +354,23 @@ function draftTop(M: Measures, opts: { extraEase: number; lengthExtra: number; s
 function draftTshirt(M: Measures, sleeve: SleeveId): { pieces: DraftPiece[]; info: Record<string, string> } {
   const t = draftTop(M, { extraEase: 0, lengthExtra: 0, sleeve, frontNeckExtra: 0, hemBand: 0, cuff: 0 });
   const bandW = 25;
-  const bandLen = t.neckLength * 0.86;
-  const band: DraftPiece = {
-    name: 'Lemovka výstrihu',
+  // Rib collar, cut in a front and a back half like a catalogue collar: each half is a folded
+  // strip centred on its own x = 0, so a print on it stays centred on the front / back of the neck.
+  const half = (name: string, print: PanelId, neckEdge: Point[]): DraftPiece => {
+    const halfLen = polylineLength(neckEdge, false) * 0.86;
+    return {
+    name,
     count: 1,
-    edges: rectEdges(bandLen, bandW * 2, M.sa / 2 + 2),
-    grain: [{ x: bandLen * 0.3, y: bandW }, { x: bandLen * 0.7, y: bandW }],
-    extra: [{ id: 'band-fold', kind: 'fold', points: [{ x: 0, y: bandW }, { x: bandLen, y: bandW }], closed: false }],
+    edges: rectEdges(halfLen, bandW * 2, M.sa / 2 + 2).map((e) => ({ ...e, pts: e.pts.map((q) => ({ x: q.x - halfLen / 2, y: q.y })) })),
+    // rib band: grain runs across, rotate grain to vertical
+    grain: [{ x: 0, y: 6 }, { x: 0, y: bandW * 2 - 6 }],
+    extra: [{ id: 'band-fold', kind: 'fold', points: [{ x: -halfLen / 2, y: bandW }, { x: halfLen / 2, y: bandW }], closed: false }],
+    print: [print],
+    };
   };
-  // rib band: grain runs across, rotate grain to vertical
-  band.grain = [{ x: bandLen / 2, y: 6 }, { x: bandLen / 2, y: bandW * 2 - 6 }];
+  const bands = [half('Lemovka výstrihu – predná', 'neckF', t.front.edges[0].pts), half('Lemovka výstrihu – zadná', 'neckB', t.back.edges[0].pts)];
   return {
-    pieces: [t.front, t.back, t.sleeve, band],
+    pieces: [t.front, t.back, t.sleeve, ...bands],
     info: { 'Obvod hrudníka (hotový)': `${Math.round(t.dims.chest)} mm`, 'Dĺžka trupu': `${Math.round(t.dims.length)} mm`, 'Dĺžka rukáva': `${Math.round(t.dims.sleeveLen)} mm` },
   };
 }
@@ -613,7 +618,7 @@ function draftAll(p: GarmentParams) {
 // Printable panels (artwork placement)
 // ---------------------------------------------------------------------------
 
-const PANEL_NAME: Record<PanelId, string> = { front: 'Predný diel', back: 'Zadný diel', sleeveL: 'Ľavý rukáv', sleeveR: 'Pravý rukáv' };
+const PANEL_NAME: Record<PanelId, string> = { front: 'Predný diel', back: 'Zadný diel', sleeveL: 'Ľavý rukáv', sleeveR: 'Pravý rukáv', neckF: 'Lemovka vpredu', neckB: 'Lemovka vzadu' };
 
 /** Garments that support print artwork. */
 export function garmentSupportsArtwork(garment: unknown): boolean {
@@ -646,20 +651,27 @@ export function getPrintPanels(params: GarmentParams): PrintPanel[] {
           { id: 'center-chest', label: 'Stred hrude', x: 0, y: H * (hood ? 0.3 : 0.34), width: Math.round(Math.min(300, W * 0.55)) },
           { id: 'left-chest', label: 'Ľavá hruď', x: W * 0.2, y: H * 0.24, width: 90 },
           { id: 'full-front', label: 'Celá predná', x: 0, y: H * 0.45, width: Math.round(W * 0.72) },
+          { id: 'front-bottom', label: 'Spodok vpredu', x: 0, y: H * 0.82, width: Math.round(Math.min(320, W * 0.6)) },
         ];
       } else if (id === 'back') {
         presets = [
           { id: 'upper-back', label: 'Hore na chrbte', x: 0, y: H * 0.2, width: Math.round(Math.min(320, W * 0.6)) },
           { id: 'center-back', label: 'Stred chrbta', x: 0, y: H * 0.42, width: Math.round(Math.min(340, W * 0.65)) },
           { id: 'neck', label: 'Pod golierom', x: 0, y: 75, width: 70 },
+          { id: 'back-bottom', label: 'Spodok vzadu', x: 0, y: H * 0.82, width: Math.round(Math.min(320, W * 0.6)) },
         ];
+      } else if (id === 'neckF' || id === 'neckB') {
+        presets = [{ id: 'collar', label: id === 'neckF' ? 'Predný golier' : 'Zadný golier', x: 0, y: H * 0.75, width: Math.round(W * 0.92) }];
       } else {
-        presets = [{ id: 'sleeve', label: 'Na rukáv', x: 0, y: Math.min(H * 0.45, 140), width: Math.round(Math.min(80, W * 0.35)) }];
+        presets = [
+          { id: 'sleeve', label: 'Na rukáv', x: 0, y: Math.min(H * 0.45, 140), width: Math.round(Math.min(80, W * 0.35)) },
+          { id: 'sleeve-hem', label: 'Lem rukáva', x: 0, y: H * 0.8, width: Math.round(W * 0.96) },
+        ];
       }
       out.push({ id, name: PANEL_NAME[id], seam: built.seam, cut: built.cut, bounds, anchor: { x: presets[0].x, y: presets[0].y }, printWidth: presets[0].width, presets });
     }
   }
-  const order: PanelId[] = ['front', 'back', 'sleeveL', 'sleeveR'];
+  const order: PanelId[] = ['front', 'back', 'sleeveL', 'sleeveR', 'neckF', 'neckB'];
   return out.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
 }
 
@@ -869,6 +881,8 @@ export interface GarmentObjectOptions {
   knitSize?: number;
   fabricStrength?: number;
   sheen?: number;
+  /** garment-washed look: faded patches and worn flecks (0 = none, 1 = heavy) */
+  wash?: number;
   /** 'marketing' fills the garment out like a ghost-mannequin catalogue shot, with calmer folds. */
   presentation?: 'realistic' | 'marketing';
 }
@@ -1101,10 +1115,12 @@ function patchGeometry(m: RegionMesh, pos: number[], back: boolean): THREE.Buffe
  * Folded rib band around a closed opening (neckline, waist): rises from the seam, rolls over
  * at the top edge and comes back down on the inside.
  */
-function ribBand(loop: THREE.Vector3[], height: number, tilt: number): THREE.BufferGeometry {
+function ribBand(loop: THREE.Vector3[], height: number, tilt: number, frontCount = 0): THREE.BufferGeometry {
   // Sample at yarn scale so the rolled collar has real rib relief in both renderers.
   const dense: THREE.Vector3[] = [];
+  let frontDense = 0;
   loop.forEach((a, i) => {
+    if (i === frontCount) frontDense = dense.length;
     const b = loop[(i + 1) % loop.length];
     // Six samples per 1.8 mm rib period; coarser sampling aliased the ribs into a sawtooth edge.
     const steps = Math.max(1, Math.ceil(a.distanceTo(b) / 0.0003));
@@ -1121,9 +1137,11 @@ function ribBand(loop: THREE.Vector3[], height: number, tilt: number): THREE.Buf
   const C = loop.reduce((a, p) => a.add(p), V(0, 0, 0)).multiplyScalar(1 / n);
   const span = Math.max(1, Math.round(0.005 / 0.0003));
   let run = 0;
+  const runs: number[] = [];
   for (let i = 0; i <= n; i++) {
     const P = loop[i % n];
     if (i > 0) run += P.distanceTo(loop[i - 1]);
+    runs.push(run);
     // the band leans toward the middle of the opening, so it forms a ring that narrows upward
     // Tangent over ~1 cm: neighbouring dense samples would kink the band at every original vertex.
     const T = loop[(i + span) % n].clone().sub(loop[(i + n - span) % n]).normalize();
@@ -1153,7 +1171,50 @@ function ribBand(loop: THREE.Vector3[], height: number, tilt: number): THREE.Buf
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(idx);
   g.computeVertexNormals();
+  g.userData.rib = { n, cols, runs, frontDense, profile: prof.map((q) => q[0]) };
   return g;
+}
+
+/**
+ * Print surfaces on the visible outer face of a rib band: the front half and the back half are
+ * separate panels (x = 0 at the neck centre, y from the fold down to the seam edge), so a print
+ * on the collar lands where the pattern piece says. Arc length is scaled by the rib stretch.
+ */
+function ribPrintSurfaces(g: THREE.BufferGeometry, bandW: number): MeshPrintSurface[] {
+  const info = g.userData.rib as { n: number; cols: number; runs: number[]; frontDense: number; profile: number[] } | undefined;
+  if (!info || info.frontDense < 3 || info.frontDense > info.n - 3) return [];
+  const { n, cols, runs, frontDense, profile } = info;
+  const pos = g.getAttribute('position') as THREE.BufferAttribute;
+  // The band is wound so its outer face points into the neck; the ink needs the outward side.
+  const pg = g.clone();
+  const nrm = pg.getAttribute('normal') as THREE.BufferAttribute;
+  for (let i = 0; i < nrm.count; i++) nrm.setXYZ(i, -nrm.getX(i), -nrm.getY(i), -nrm.getZ(i));
+  const ringX = (i: number) => pos.getX(i * cols);
+  const count = (n + 1) * cols;
+  const out: MeshPrintSurface[] = [];
+  for (const back of [false, true]) {
+    const from = back ? frontDense : 0;
+    const to = back ? n : frontDense; // rings [from, to)
+    let centre = from;
+    for (let i = from; i < to; i++) if (Math.abs(ringX(i)) < Math.abs(ringX(centre))) centre = i;
+    const lo = Math.max(from, centre - 2), hi = Math.min(to - 1, centre + 2);
+    const along = Math.sign(ringX(hi) - ringX(lo)) || 1;
+    // front: print x grows with world x; back is read from behind, so it grows against world x
+    const factor = (back ? -along : along) * 1000 * 0.86;
+    const px = new Float32Array(count);
+    const py = new Float32Array(count);
+    for (let i = from; i < to; i++) for (let j = 0; j < cols; j++) {
+      px[i * cols + j] = (runs[i] - runs[centre]) * factor;
+      py[i * cols + j] = bandW + (1 - (profile[j] ?? 0)) * bandW;
+    }
+    const tris: number[] = [];
+    for (let i = from; i < to - 1; i++) for (let j = 0; j < 4; j++) {
+      const a = i * cols + j, b = a + 1, c = a + cols, d = c + 1;
+      tris.push(a, c, b, b, c, d);
+    }
+    out.push({ panel: back ? 'neckB' : 'neckF', geo: pg, px, py, tris });
+  }
+  return out;
 }
 
 /** Closed opening loop: front edge on the front layer, back edge on the back layer. */
@@ -1575,7 +1636,9 @@ function buildTop(group: THREE.Group, p: GarmentParams, mat: THREE.Material, hoo
     if (hem) hem.name = 'rolled-sleeve-hem';
   }
   // ---- neckline: rib band (T-shirt) or the rim where the hood is sewn in (hoodie) ----
-  addMesh(group, ribBand(openingLoop(spec, neckF, neckB), hoodie ? 0.032 : 0.022, hoodie ? 1.1 : 0.8), mat);
+  const rib = ribBand(openingLoop(spec, neckF, neckB), hoodie ? 0.032 : 0.022, hoodie ? 1.1 : 0.8, neckF.length);
+  addMesh(group, rib, mat);
+  if (!hoodie) surfaces.push(...ribPrintSurfaces(rib, 25));
   const depthAt = (q: Point, back: boolean) => shellDepth(spec, q, back);
   const toWorld = (q: Point, z: number, back: boolean) => shellWorld(spec, q, z, back);
   // Twin-needle cover stitch sits ~2 cm inside the hem, never on the silhouette edge.
@@ -2055,7 +2118,8 @@ export function buildGarmentObject(params: GarmentParams, materialId: string, op
   const group = new THREE.Group();
   outer.add(group);
   const marketing = options.presentation === 'marketing';
-  if (marketing && /cotton|jersey|fleece|knit/i.test(mat.name)) applyHeather(mat);
+  if ((options.wash ?? 0) > 0 && /cotton|jersey|fleece|knit/i.test(mat.name)) applyWash(mat, options.wash);
+  else if (marketing && /cotton|jersey|fleece|knit/i.test(mat.name)) applyHeather(mat);
   // Inside faces, seen through the neck, sleeves and hem, sit in the shade of the garment itself.
   mat.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(

@@ -37,8 +37,20 @@ import {
 } from '@/lib/sk';
 import { cn } from '@/lib/utils';
 
-type RS = VisualizerSettings & { color: string | null; showPieces: boolean; wrinkles: number; hanger: boolean; hangerFinish: 'white' | 'birch'; knitSize: number; fabricStrength: number; sheen: number; gobo: boolean; goboPattern: 'leaves' | 'window'; presentation: 'realistic' | 'marketing' };
-const RS_DEFAULT: RS = { environment: 'studio', exposure: 1, pathTracing: true, maxSamples: 512, showGround: true, autoRotate: false, color: null, showPieces: true, wrinkles: 1, hanger: true, hangerFinish: 'white', knitSize: 0.8, fabricStrength: 0.65, sheen: 0.45, gobo: false, goboPattern: 'leaves', presentation: 'realistic', textures: true, normalMaps: true, roughness: null, metalness: null, shadowQuality: 'soft' };
+type RS = VisualizerSettings & { color: string | null; showPieces: boolean; wrinkles: number; hanger: boolean; hangerFinish: 'white' | 'birch'; knitSize: number; fabricStrength: number; sheen: number; gobo: boolean; goboPattern: 'leaves' | 'window'; presentation: 'realistic' | 'marketing'; wash: number; hdriIntensity: number; hdriRotation: number; backdropBrightness: number; backdropContrast: number; invertLight: boolean };
+const RS_DEFAULT: RS = { environment: 'studio', exposure: 1, pathTracing: true, maxSamples: 512, showGround: true, autoRotate: false, color: null, showPieces: true, wrinkles: 1, hanger: true, hangerFinish: 'white', knitSize: 0.8, fabricStrength: 0.65, sheen: 0.45, gobo: false, goboPattern: 'leaves', presentation: 'realistic', textures: true, normalMaps: true, roughness: null, metalness: null, shadowQuality: 'soft', wash: 0, hdriIntensity: 1, hdriRotation: 0, backdropBrightness: 1, backdropContrast: 1, invertLight: false };
+
+/** Studio look the user saved with "Uložiť ako predvolené"; applies to projects that have no look of their own. */
+const STUDIO_DEFAULTS_KEY = 'cut-render:studio-defaults';
+const STUDIO_DEFAULT_KEYS = ['environment', 'exposure', 'gobo', 'goboPattern', 'presentation', 'wash', 'hdriIntensity', 'hdriRotation', 'backdropBrightness', 'backdropContrast', 'invertLight', 'wrinkles', 'hanger', 'hangerFinish', 'knitSize', 'fabricStrength', 'sheen'] as const;
+function loadStudioDefaults(): Partial<RS> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(STUDIO_DEFAULTS_KEY) ?? '{}');
+    const out: Record<string, unknown> = {};
+    for (const k of STUDIO_DEFAULT_KEYS) if (k in raw && typeof raw[k] === typeof (RS_DEFAULT as unknown as Record<string, unknown>)[k]) out[k] = raw[k];
+    return out as Partial<RS>;
+  } catch { return {}; }
+}
 
 /** Common garment fabric colours. */
 const FABRIC_SWATCHES: { c: string; n: string }[] = [
@@ -167,7 +179,7 @@ function Workspace({ project }: { project: Project }) {
   useEffect(() => onArtworkAssets(() => setAssetsVersion((v) => v + 1)), []);
   useEffect(() => { ensureArtworkFonts(artwork); }, [artwork]);
   const [materialId, setMaterialId] = useState(project.materialId);
-  const [rs, setRs] = useState<RS>({ ...RS_DEFAULT, ...(project.renderSettings as Partial<RS>) });
+  const [rs, setRs] = useState<RS>({ ...RS_DEFAULT, ...(Object.keys((project.renderSettings as object | null) ?? {}).length ? {} : loadStudioDefaults()), ...(project.renderSettings as Partial<RS>) });
   const [viewer, setViewer] = useState<Viewer | null>(null);
   const [stats, setStats] = useState<ViewerStats | null>(null);
   const [logoName, setLogoName] = useState<string | null>(null);
@@ -329,6 +341,9 @@ function Workspace({ project }: { project: Project }) {
   useEffect(() => { viewer?.setGobo(type === 'apparel' && rs.gobo ? rs.goboPattern : 'off'); }, [viewer, type, rs.gobo, rs.goboPattern]);
   useEffect(() => { viewer?.setGarmentPresentation(rs.presentation); }, [viewer, rs.presentation]);
   useEffect(() => {
+    viewer?.setStudioLook({ hdriIntensity: rs.hdriIntensity, hdriRotation: rs.hdriRotation, backdropBrightness: rs.backdropBrightness, backdropContrast: rs.backdropContrast, invertLight: rs.invertLight });
+  }, [viewer, rs.hdriIntensity, rs.hdriRotation, rs.backdropBrightness, rs.backdropContrast, rs.invertLight]);
+  useEffect(() => {
     viewer?.setMaterialControls({ textures: rs.textures, normalMaps: rs.normalMaps, roughness: rs.roughness, metalness: rs.metalness });
   }, [viewer, rs.textures, rs.normalMaps, rs.roughness, rs.metalness]);
 
@@ -340,7 +355,7 @@ function Workspace({ project }: { project: Project }) {
     if (type === 'ppf' && !model) return;
     const timer = window.setTimeout(() => { try {
       const obj = type === 'packaging' ? buildBoxObject(params as unknown as BoxParams, materialId, { fold, color: rs.color })
-        : type === 'apparel' ? buildGarmentObject(params as unknown as GarmentParams, materialId, { color: rs.color, artwork: artworkRef.current, wrinkles: rs.wrinkles, hanger: rs.hanger, hangerFinish: rs.hangerFinish, knitSize: rs.knitSize, fabricStrength: rs.fabricStrength, sheen: rs.sheen, presentation: rs.presentation })
+        : type === 'apparel' ? buildGarmentObject(params as unknown as GarmentParams, materialId, { color: rs.color, artwork: artworkRef.current, wrinkles: rs.wrinkles, hanger: rs.hanger, hangerFinish: rs.hangerFinish, knitSize: rs.knitSize, fabricStrength: rs.fabricStrength, sheen: rs.sheen, presentation: rs.presentation, wash: rs.wash })
         : buildPpfObject(model!, ppf, params as unknown as PpfParams, materialId, { showPieces: rs.showPieces, color: rs.color });
       viewer.setContent(obj, { frame: !framed.current });
       contentRef.current = obj;
@@ -348,7 +363,7 @@ function Workspace({ project }: { project: Project }) {
     } catch (e) { setBuildErr(engineError(e)); } }, type === 'apparel' ? 120 : 0);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewer, type, paramsKey, materialId, rs.color, rs.showPieces, rs.wrinkles, rs.hanger, rs.hangerFinish, rs.knitSize, rs.fabricStrength, rs.sheen, rs.presentation, fold, model, ppf]);
+  }, [viewer, type, paramsKey, materialId, rs.color, rs.showPieces, rs.wrinkles, rs.hanger, rs.hangerFinish, rs.knitSize, rs.fabricStrength, rs.sheen, rs.presentation, rs.wash, fold, model, ppf]);
 
   // redraw the print textures in place (no geometry rebuild) when layers change or images/fonts arrive
   const artworkKey = JSON.stringify(artwork);
@@ -689,6 +704,7 @@ function Workspace({ project }: { project: Project }) {
                   <NumField id="knit-size" label="Veľkosť úpletu / väzby" unit="mm" value={rs.knitSize} min={0.6} max={2.5} step={0.1} onChange={(v) => setR('knitSize', v)} />
                   <NumField id="fabric-strength" label="Reliéf vlákien" unit="%" value={Math.round(rs.fabricStrength * 100)} min={0} max={200} step={5} onChange={(v) => setR('fabricStrength', v / 100)} />
                   <NumField id="fabric-sheen" label="Jemný lesk vlákien" unit="%" value={Math.round(rs.sheen * 100)} min={0} max={100} step={5} onChange={(v) => setR('sheen', v / 100)} />
+                  <NumField id="fabric-wash" label="Umytie látky (vyblednuté škvrny)" unit="%" value={Math.round(rs.wash * 100)} min={0} max={100} step={5} onChange={(v) => setR('wash', v / 100)} />
                   {params.garment !== 'tote' && params.garment !== 'trousers' && params.garment !== 'skirt' && (
                     <label className="flex items-center justify-between text-sm">Vešiak<Switch checked={rs.hanger} onCheckedChange={(v) => setR('hanger', v)} data-testid="switch-hanger" /></label>
                   )}
@@ -728,7 +744,21 @@ function Workspace({ project }: { project: Project }) {
                 {rs.hanger && <Seg id="hanger-finish" value={rs.hangerFinish} onChange={(v) => setR('hangerFinish', v)}
                   options={[{ v: 'white', l: 'Biela matná' }, { v: 'birch', l: 'Prírodná breza' }]} />}
               </>}
-              <p className="text-xs text-muted-foreground">Farbu steny a svetiel určuje zvolené prostredie. Vrásky a štruktúru vlákien upravíte v karte Materiál.</p>
+              <div className="mt-3 border-t pt-3">
+                <div className="text-xs font-medium mb-2">Pozadie a svetlo</div>
+                <NumField id="hdri-intensity" label="Sila HDRI" unit="%" value={Math.round(rs.hdriIntensity * 100)} min={0} max={300} step={5} onChange={(v) => setR('hdriIntensity', v / 100)} />
+                <NumField id="hdri-rotation" label="Otočenie HDRI" unit="°" value={Math.round(rs.hdriRotation)} min={-180} max={180} step={5} onChange={(v) => setR('hdriRotation', v)} />
+                <NumField id="backdrop-brightness" label="Jas pozadia" unit="%" value={Math.round(rs.backdropBrightness * 100)} min={20} max={250} step={5} onChange={(v) => setR('backdropBrightness', v / 100)} />
+                <NumField id="backdrop-contrast" label="Kontrast svetla na pozadí" unit="%" value={Math.round(rs.backdropContrast * 100)} min={0} max={200} step={5} onChange={(v) => setR('backdropContrast', v / 100)} />
+                <label className="flex items-center justify-between text-sm mb-3">Invertovať smer svetla<Switch checked={rs.invertLight} onCheckedChange={(v) => setR('invertLight', v)} data-testid="switch-invert-light" /></label>
+                <div className="grid grid-cols-2 gap-2">
+                  <button type="button" data-testid="button-save-studio-default" className="rounded-md border py-2 text-xs hover:border-primary hover:bg-primary/5"
+                    onClick={() => { try { localStorage.setItem(STUDIO_DEFAULTS_KEY, JSON.stringify(Object.fromEntries(STUDIO_DEFAULT_KEYS.map((k) => [k, rs[k]])))); toast({ title: 'Predvolené nastavenie uložené', description: 'Použije sa pri nových projektoch.' }); } catch { /* storage unavailable */ } }}>Uložiť ako predvolené</button>
+                  <button type="button" data-testid="button-reset-studio" className="rounded-md border py-2 text-xs hover:border-primary hover:bg-primary/5"
+                    onClick={() => { const d = { ...RS_DEFAULT, ...loadStudioDefaults() }; for (const k of STUDIO_DEFAULT_KEYS) setR(k, d[k] as never); }}>Obnoviť uložené</button>
+                </div>
+              </div>
+              <p className="text-xs text-muted-foreground mt-3">Farbu steny a svetiel určuje zvolené prostredie. Vrásky a štruktúru vlákien upravíte v karte Materiál.</p>
             </Section>}
             <VisualizerPanel settings={rs} onChange={setR} stats={stats}
               onSnapshot={snapshot} onStudioRender={() => saveSnapshot(true)} busy={snapBusy}
