@@ -180,3 +180,7 @@ Na lokálny build vo Windows treba balíky `@rollup/rollup-win32-x64-msvc`, `@es
 ## Referenčný strih trička (CLO3D)
 
 V katalógovom (marketing) zobrazení sa krátke tričko stavia z nasimulovanej CLO3D siete `public/models/reference-tee.bin` (1,3 MB; konverzia `scripts/reference-tee/convert.py` z OBJ). UV ostrovy sú strihové diely, takže potlač (predok, chrbát, rukávy, lemovka výstrihu) sa mapuje cez súradnice dielu. Sieť sa škáluje podľa obvodu hrude a dĺžky; strihový plán (rezanie) zostáva parametrický. Prepínač „Referenčný strih (CLO3D)“ je v Štúdiu pod Vzhľad; pri dlhom rukáve, mikine alebo nenačítanom súbore sa použije parametrický tvar.
+
+## Mikina bez kapucne (crewneck) – referenčný strih
+
+Nový odev `sweatshirt` používa v katalógovom zobrazení nasimulovanú CLO3D sieť `public/models/reference-sweatshirt.bin` (5,9 MB, 102 tis. vrcholov, načíta sa až pri výbere tohto odevu; konverzia `scripts/reference-sweatshirt/convert.py` z OBJ). Export z CLO je obojstranný (každý diel dvakrát, 0,2–0,4 mm od seba) a obsahuje stehy, preto konvertor ponechá jednu vrstvu tela, rukávov, rebrovaného pása, manžiet a zloženej lemovky výstrihu a sieť zväčší ×2 (simulácia je v polovičnej mierke). Potlač (predok, chrbát, rukávy, lemovka) sa mapuje cez UV ostrovy. Strihový plán používa tie isté hodnoty `SWEAT_CUT` ako 3D tvar mikiny s kapucňou (spustené rameno, plnší dlhší rukáv, dlhšie telo). Bez siete (alebo s vypnutým prepínačom „Referenčný strih“) sa použije parametrický tvar bez kapucne a vrecka.

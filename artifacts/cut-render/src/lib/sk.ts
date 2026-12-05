@@ -29,6 +29,7 @@ export const TEMPLATE_SK: Record<string, { name: string; description: string }> 
   tray: { name: 'Otvorený podnos · FEFCO 0300', description: 'Jednoduchý displejový podnos so zámkovými rohmi.' },
   tshirt: { name: 'Tričko', description: 'Tričko s okrúhlym výstrihom a všitým rukávom.' },
   hoodie: { name: 'Mikina s kapucňou', description: 'Pretiahnutá mikina s dvojdielnou kapucňou a klokaním vreckom.' },
+  sweatshirt: { name: 'Mikina bez kapucne (crewneck)', description: 'Oversize mikina s okrúhlym výstrihom, spusteným ramenom a rebrovanými lemovkami.' },
   trousers: { name: 'Nohavice', description: 'Rovné nohavice s pásom.' },
   skirt: { name: 'Áčková sukňa', description: 'Rozšírená sukňa do A s pásom.' },
   tote: { name: 'Taška tote', description: 'Taška s tvarovaným dnom a uchami.' },

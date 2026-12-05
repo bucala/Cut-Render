@@ -13,7 +13,7 @@ import {
   useRecordProjectExport, getGetProjectsSummaryQueryKey, getGetRecentActivityQueryKey, type Project, type ExportFormat,
 } from '@workspace/api-client-react';
 import {
-  loadReferenceTee, useViewer, generateParametricPlan, buildBoxObject, buildGarmentObject, buildPpfObject, generatePpfPlan, createSampleModel,
+  loadReferenceSweatshirt, loadReferenceTee, useViewer, generateParametricPlan, buildBoxObject, buildGarmentObject, buildPpfObject, generatePpfPlan, createSampleModel,
   loadModelFile, saveModelFile, importModel, getMaterialsFor, BASE_PAINTS, BOX_STYLES, GARMENT_TEMPLATES, SIZES,
   exportPlan, exportGarmentGlb, ACCEPT_ATTRIBUTE, type Viewer, type ViewerStats, type CutPlan, type ImportedModel, type PpfResult, type ProgressInfo,
   type BoxParams, type GarmentParams, type PpfParams, type PlanExportFormat,
@@ -347,8 +347,14 @@ function Workspace({ project }: { project: Project }) {
     viewer?.setMaterialControls({ textures: rs.textures, normalMaps: rs.normalMaps, roughness: rs.roughness, metalness: rs.metalness });
   }, [viewer, rs.textures, rs.normalMaps, rs.roughness, rs.metalness]);
 
-  const [refReady, setRefReady] = useState(false);
-  useEffect(() => { let live = true; loadReferenceTee().then(() => { if (live) setRefReady(true); }).catch(() => { /* parametric fallback */ }); return () => { live = false; }; }, []);
+  const [refReady, setRefReady] = useState('');
+  useEffect(() => {
+    if (type !== 'apparel' || (params.garment !== 'tshirt' && params.garment !== 'sweatshirt' && params.garment !== undefined)) return;
+    const kind = params.garment === 'sweatshirt' ? 'sweatshirt' : 'tee';
+    let live = true;
+    (kind === 'sweatshirt' ? loadReferenceSweatshirt() : loadReferenceTee()).then(() => { if (live) setRefReady(kind); }).catch(() => { /* parametric fallback */ });
+    return () => { live = false; };
+  }, [type, params.garment]);
 
   const framed = useRef(false);
   const artworkRef = useRef(artwork); artworkRef.current = artwork;
@@ -601,7 +607,7 @@ function Workspace({ project }: { project: Project }) {
                       <button key={k} onClick={() => showView(k)} data-testid={`button-view-${k}`}
                         className="px-2.5 py-1.5 rounded bg-white/10 backdrop-blur text-xs text-white/85 hover:text-white hover:bg-white/20">{l}</button>
                     ))}
-                    {params.garment === 'tshirt' && params.sleeve === 'short' && rs.presentation === 'marketing' && (
+                    {((params.garment === 'tshirt' && params.sleeve === 'short') || params.garment === 'sweatshirt') && rs.presentation === 'marketing' && (
                     <label className="flex items-center justify-between text-sm">Referenčný strih (CLO3D)<Switch checked={rs.referenceForm} onCheckedChange={(v) => setR('referenceForm', v)} data-testid="switch-reference-form" /></label>
                   )}
                   {params.garment !== 'tote' && params.garment !== 'trousers' && params.garment !== 'skirt' && (

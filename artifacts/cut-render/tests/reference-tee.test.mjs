@@ -4,18 +4,37 @@ import { readFileSync } from 'node:fs';
 import { createServer } from 'vite';
 import { fileURLToPath } from 'node:url';
 
-test('reference tee asset parses with every panel populated', async () => {
-  const root = fileURLToPath(new URL('..', import.meta.url));
-  const vite = await createServer({ root, configFile: false, appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } });
-  try {
-    const { parseReferenceTee, REFERENCE_PANELS } = await vite.ssrLoadModule('/src/engine/reference-tee.ts');
-    const buf = readFileSync(new URL('../public/models/reference-tee.bin', import.meta.url));
-    const tee = parseReferenceTee(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
-    assert.ok(tee.count > 1000);
-    assert.equal(tee.position.length, tee.count * 3);
-    let top = 0; for (const i of tee.index) if (i > top) top = i;
-    assert.ok(top < tee.count);
-    const used = new Set(tee.panel);
+const root = fileURLToPath(new URL('..', import.meta.url));
+const server = await createServer({ root, configFile: false, appType: 'custom', logLevel: 'silent', server: { middlewareMode: true, hmr: false, watch: null }, optimizeDeps: { noDiscovery: true } });
+const { parseReferenceTee, REFERENCE_PANELS } = await server.ssrLoadModule('/src/engine/reference-tee.ts');
+const { generateGarmentPlan, defaultGarmentParams, getPrintPanels } = await server.ssrLoadModule('/src/engine/apparel.ts');
+await server.close();
+
+const load = (file) => {
+  const buf = readFileSync(new URL(`../public/models/${file}`, import.meta.url));
+  return parseReferenceTee(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
+};
+
+for (const file of ['reference-tee.bin', 'reference-sweatshirt.bin']) {
+  test(`${file} parses with every panel populated`, () => {
+    const model = load(file);
+    assert.ok(model.count > 1000);
+    assert.equal(model.position.length, model.count * 3);
+    let top = 0;
+    for (const i of model.index) if (i > top) top = i;
+    assert.ok(top < model.count);
+    const used = new Set(model.panel);
     for (let i = 1; i < REFERENCE_PANELS.length; i++) assert.ok(used.has(i), `panel ${REFERENCE_PANELS[i]} missing`);
-  } finally { await vite.close(); }
+    for (const v of model.py) assert.ok(Number.isFinite(v), 'print frame must be finite');
+  });
+}
+
+test('sweatshirt has a cut plan and print panels without hood or pocket', () => {
+  const params = defaultGarmentParams('sweatshirt');
+  const plan = generateGarmentPlan(params);
+  const names = plan.pieces.map((p) => p.name).join('|');
+  assert.ok(!/Kapucňa|Vrecko/i.test(names), names);
+  assert.ok(plan.pieces.length >= 5);
+  const ids = getPrintPanels(params).map((p) => p.id);
+  for (const id of ['front', 'back', 'sleeveL', 'sleeveR', 'neckF', 'neckB']) assert.ok(ids.includes(id), id);
 });

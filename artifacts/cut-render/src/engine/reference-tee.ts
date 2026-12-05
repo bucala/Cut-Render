@@ -17,24 +17,31 @@ export interface ReferenceTee {
   panel: Uint8Array;
   /** 0 body, 1 rib collar, 2 label */
   part: Uint8Array;
-  index: Uint16Array;
+  index: Uint16Array | Uint32Array;
 }
 
 /** Cut width of the reference front and back pieces together (mm) and its body length. */
 export const REFERENCE_TEE_CHEST = 1192;
 export const REFERENCE_TEE_LENGTH = 661;
+/** The same for the reference crewneck sweatshirt (front piece 655 x 627 mm). */
+export const REFERENCE_SWEATSHIRT_CHEST = 1309;
+export const REFERENCE_SWEATSHIRT_LENGTH = 627;
 
 export const REFERENCE_PANELS = [null, 'front', 'back', 'sleeveL', 'sleeveR', 'neckF', 'neckB'] as const;
 
-let tee: ReferenceTee | null = null;
-let loading: Promise<ReferenceTee | null> | null = null;
+export type ReferenceModelId = 'tee' | 'sweatshirt';
+const FILES: Record<ReferenceModelId, string> = { tee: 'reference-tee.bin', sweatshirt: 'reference-sweatshirt.bin' };
+const models: Partial<Record<ReferenceModelId, ReferenceTee>> = {};
+const pending: Partial<Record<ReferenceModelId, Promise<ReferenceTee | null>>> = {};
 
-export function referenceTee(): ReferenceTee | null { return tee; }
+export function referenceTee(): ReferenceTee | null { return models.tee ?? null; }
+export function referenceSweatshirt(): ReferenceTee | null { return models.sweatshirt ?? null; }
 
 /** Decode the binary asset (see the converter for the layout). */
 export function parseReferenceTee(buffer: ArrayBuffer): ReferenceTee {
   const head = new DataView(buffer);
   if (head.getUint32(0, true) !== 0x45455452) throw new Error('Neplatný súbor referenčného trička.');
+  const wide = head.getUint32(4, true) >= 2; // version 2: 32-bit indices
   const count = head.getUint32(8, true);
   const triangles = head.getUint32(12, true);
   let o = 16;
@@ -52,28 +59,33 @@ export function parseReferenceTee(buffer: ArrayBuffer): ReferenceTee {
     py: take(Float32Array, count),
     panel: take(Uint8Array, count),
     part: take(Uint8Array, count),
-    index: take(Uint16Array, triangles * 3),
+    index: wide ? take(Uint32Array, triangles * 3) : take(Uint16Array, triangles * 3),
   };
 }
 
-/** Fetch the asset once; resolves null when it is unavailable so callers fall back to the drafted shape. */
-export function loadReferenceTee(url?: string): Promise<ReferenceTee | null> {
-  if (tee) return Promise.resolve(tee);
-  loading ??= (async () => {
+/** Fetch an asset once; resolves null when it is unavailable so callers fall back to the drafted shape. */
+export function loadReferenceModel(id: ReferenceModelId, url?: string): Promise<ReferenceTee | null> {
+  const ready = models[id];
+  if (ready) return Promise.resolve(ready);
+  pending[id] ??= (async () => {
     try {
       const base = (import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/');
-      const res = await fetch(url ?? `${base}models/reference-tee.bin`);
+      const res = await fetch(url ?? `${base}models/${FILES[id]}`);
       if (!res.ok) return null;
-      tee = parseReferenceTee(await res.arrayBuffer());
-      return tee;
+      const model = parseReferenceTee(await res.arrayBuffer());
+      models[id] = model;
+      return model;
     } catch {
       return null;
     } finally {
-      loading = null;
+      delete pending[id];
     }
   })();
-  return loading;
+  return pending[id]!;
 }
+
+export function loadReferenceTee(url?: string): Promise<ReferenceTee | null> { return loadReferenceModel('tee', url); }
+export function loadReferenceSweatshirt(url?: string): Promise<ReferenceTee | null> { return loadReferenceModel('sweatshirt', url); }
 
 export interface ReferenceTeeBuild {
   /** Body and collar. */
