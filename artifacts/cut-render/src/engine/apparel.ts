@@ -1,14 +1,16 @@
 import * as THREE from 'three';
 import { hangerHeight, hangerDepth, settleCloth, type ClothPanel, type ClothSupport } from './cloth-drape';
 import { cornerRounder, lockstitchGeometry, sleeveSideClearance, weldClosedSeams } from './garment-finishing';
-import { applyFabricDetail, applyHeather } from './fabric-detail';
+import { relaxWrinkles } from './fabric-wrinkle';
+import { REFERENCE_HOODIE_CHEST, REFERENCE_HOODIE_LENGTH, referenceHoodie, REFERENCE_SWEATSHIRT_CHEST, REFERENCE_SWEATSHIRT_LENGTH, REFERENCE_TEE_CHEST, REFERENCE_TEE_LENGTH, buildReferenceGeometry, referenceSweatshirt, referenceTee } from './reference-tee';
+import { applyFabricDetail, applyHeather, applyWash } from './fabric-detail';
 import type { CutPlan, PlanLabel, PlanPath, PlanPiece, Point } from './types';
 import { bezier, boundsOf, centroid, mirrorX, pieceColor, polygonArea, polylineLength, rotatePoints, translatePoints } from './geom';
 import { createPhysicalMaterial } from './materials';
 import { cachedMeshRegion, cavityShade, densify, distToSegs, meshRegion, pointInPolygon, roundProfile, segsOf, smoothstep, type RegionMesh } from './garmentMesh';
 import { createInkMaterial, createPanelTexture, type ArtworkLayer, type PanelId, type PanelTexture, type PrintPanel } from './artwork';
 
-export type GarmentId = 'tshirt' | 'hoodie' | 'trousers' | 'skirt' | 'tote';
+export type GarmentId = 'tshirt' | 'hoodie' | 'zipHoodie' | 'sweatshirt' | 'trousers' | 'skirt' | 'tote';
 
 export interface GarmentTemplate {
   id: GarmentId;
@@ -21,8 +23,10 @@ export interface GarmentTemplate {
 }
 
 export const GARMENT_TEMPLATES: GarmentTemplate[] = [
-  { id: 'tshirt', name: 'Tričko', description: 'Tričko s okrúhlym výstrihom a všitými rukávmi.', pieces: ['Predný diel', 'Zadný diel', 'Rukáv ×2', 'Lemovka výstrihu'], hasSleeves: true },
+  { id: 'tshirt', name: 'Tričko', description: 'Tričko s okrúhlym výstrihom a všitými rukávmi.', pieces: ['Predný diel', 'Zadný diel', 'Rukáv ×2', 'Lemovka výstrihu – predná', 'Lemovka výstrihu – zadná'], hasSleeves: true },
   { id: 'hoodie', name: 'Mikina s kapucňou', description: 'Mikina cez hlavu s dvojdielnou kapucňou a klokaním vreckom.', pieces: ['Predný diel', 'Zadný diel', 'Rukáv ×2', 'Kapucňa ×2', 'Vrecko', 'Manžeta ×2', 'Pás'], hasSleeves: true },
+  { id: 'zipHoodie', name: 'Mikina na zips s kapucňou', description: 'Oversize mikina na zips s kapucňou, kapsami a rebrovanými lemovkami.', pieces: ['Predný diel (rozparok na zips)', 'Zadný diel', 'Rukáv ×2', 'Kapucňa ×2', 'Vrecko', 'Manžeta ×2', 'Pás', 'Zips'], hasSleeves: true },
+  { id: 'sweatshirt', name: 'Mikina bez kapucne (crewneck)', description: 'Oversize mikina s okrúhlym výstrihom, spusteným ramenom a rebrovanými lemovkami.', pieces: ['Predný diel', 'Zadný diel', 'Rukáv ×2', 'Lemovka výstrihu – predná', 'Lemovka výstrihu – zadná', 'Manžeta ×2', 'Pás'], hasSleeves: true },
   { id: 'trousers', name: 'Nohavice', description: 'Nohavice s rovnými nohavicami a pásom.', pieces: ['Predná nohavica ×2', 'Zadná nohavica ×2', 'Pás'], hasSleeves: false },
   { id: 'skirt', name: 'A-línia sukňa', description: 'Rozšírená sukňa v tvare A s pásom.', pieces: ['Predný diel', 'Zadný diel', 'Pás'], hasSleeves: false },
   { id: 'tote', name: 'Taška (tote)', description: 'Nákupná taška s vyformovaným dnom a uchami.', pieces: ['Telo ×2', 'Ucho ×2'], hasSleeves: false },
@@ -76,7 +80,7 @@ export function defaultGarmentParams(garment: GarmentId = 'tshirt'): GarmentPara
     garment,
     size: 'M',
     fit: 'regular',
-    sleeve: garment === 'hoodie' ? 'long' : 'short',
+    sleeve: garment === 'hoodie' || garment === 'zipHoodie' || garment === 'sweatshirt' ? 'long' : 'short',
     seamAllowanceMm: 10,
     hemAllowanceMm: garment === 'tote' ? 30 : 25,
     lengthAdjustMm: 0,
@@ -277,11 +281,11 @@ interface TopDraft {
   dims: { chest: number; length: number; armhole: number; shoulder: number; sleeveLen: number; bicep: number };
 }
 
-function draftTop(M: Measures, opts: { extraEase: number; lengthExtra: number; sleeve: SleeveId; frontNeckExtra: number; hemBand: number; cuff: number }): TopDraft {
+function draftTop(M: Measures, opts: { extraEase: number; lengthExtra: number; sleeve: SleeveId; frontNeckExtra: number; hemBand: number; cuff: number; dropShoulder?: number; sleeveFull?: number; sleeveExtra?: number }): TopDraft {
   const { m, sa, hem } = M;
   const C = m.chest + M.ease + opts.extraEase;
   const qw = C / 4;
-  const sh = m.shoulder / 2 + (M.ease > 150 ? 30 : M.ease > 60 ? 8 : 0);
+  const sh = m.shoulder / 2 + (M.ease > 150 ? 30 : M.ease > 60 ? 8 : 0) + (opts.dropShoulder ?? 0);
   const nw = m.neck / 6 + 12;
   const sd = 40;
   const ad = C / 8 + 95;
@@ -318,9 +322,9 @@ function draftTop(M: Measures, opts: { extraEase: number; lengthExtra: number; s
   back.print = ['back'];
 
   // Sleeve
-  const bw = C * 0.36;
+  const bw = C * 0.36 * (opts.sleeveFull ?? 1);
   const ch = (ad - sd) * 0.62;
-  const longLen = m.sleeveLength - (sh - m.shoulder / 2) - opts.cuff;
+  const longLen = m.sleeveLength - (sh - m.shoulder / 2) - opts.cuff + (opts.sleeveExtra ?? 0);
   const sleeveLen = opts.sleeve === 'long' ? longLen : Math.max(ch + 70, 210 + M.ease * 0.2);
   const hw = opts.sleeve === 'long' ? (opts.cuff > 0 ? bw * 0.62 : bw * 0.55) : bw * 0.86;
   const capL = [{ x: -bw / 2, y: ch }, ...bezier({ x: -bw / 2, y: ch }, { x: -bw * 0.3, y: ch * 0.88 }, { x: -bw * 0.2, y: 0 }, { x: 0, y: 0 }, 12)];
@@ -351,29 +355,42 @@ function draftTop(M: Measures, opts: { extraEase: number; lengthExtra: number; s
   };
 }
 
+/** Rib collar, cut in a front and a back half like a catalogue collar. */
+function neckBands(M: Measures, t: TopDraft): DraftPiece[] {
+  const bandW = 25;
+  // Rib collar, cut in a front and a back half like a catalogue collar: each half is a folded
+  // strip centred on its own x = 0, so a print on it stays centred on the front / back of the neck.
+  const half = (name: string, print: PanelId, neckEdge: Point[]): DraftPiece => {
+    const halfLen = polylineLength(neckEdge, false) * 0.86;
+    return {
+    name,
+    count: 1,
+    edges: rectEdges(halfLen, bandW * 2, M.sa / 2 + 2).map((e) => ({ ...e, pts: e.pts.map((q) => ({ x: q.x - halfLen / 2, y: q.y })) })),
+    // rib band: grain runs across, rotate grain to vertical
+    grain: [{ x: 0, y: 6 }, { x: 0, y: bandW * 2 - 6 }],
+    extra: [{ id: 'band-fold', kind: 'fold', points: [{ x: -halfLen / 2, y: bandW }, { x: halfLen / 2, y: bandW }], closed: false }],
+    print: [print],
+    };
+  };
+  return [half('Lemovka výstrihu – predná', 'neckF', t.front.edges[0].pts), half('Lemovka výstrihu – zadná', 'neckB', t.back.edges[0].pts)];
+}
+
 function draftTshirt(M: Measures, sleeve: SleeveId): { pieces: DraftPiece[]; info: Record<string, string> } {
   const t = draftTop(M, { extraEase: 0, lengthExtra: 0, sleeve, frontNeckExtra: 0, hemBand: 0, cuff: 0 });
-  const bandW = 25;
-  const bandLen = t.neckLength * 0.86;
-  const band: DraftPiece = {
-    name: 'Lemovka výstrihu',
-    count: 1,
-    edges: rectEdges(bandLen, bandW * 2, M.sa / 2 + 2),
-    grain: [{ x: bandLen * 0.3, y: bandW }, { x: bandLen * 0.7, y: bandW }],
-    extra: [{ id: 'band-fold', kind: 'fold', points: [{ x: 0, y: bandW }, { x: bandLen, y: bandW }], closed: false }],
-  };
-  // rib band: grain runs across, rotate grain to vertical
-  band.grain = [{ x: bandLen / 2, y: 6 }, { x: bandLen / 2, y: bandW * 2 - 6 }];
+  const bands = neckBands(M, t);
   return {
-    pieces: [t.front, t.back, t.sleeve, band],
+    pieces: [t.front, t.back, t.sleeve, ...bands],
     info: { 'Obvod hrudníka (hotový)': `${Math.round(t.dims.chest)} mm`, 'Dĺžka trupu': `${Math.round(t.dims.length)} mm`, 'Dĺžka rukáva': `${Math.round(t.dims.sleeveLen)} mm` },
   };
 }
 
-function draftHoodie(M: Measures): { pieces: DraftPiece[]; info: Record<string, string> } {
-  const bandH = 60;
-  const cuffH = 70;
-  const t = draftTop(M, { extraEase: 60, lengthExtra: 40, sleeve: 'long', frontNeckExtra: 15, hemBand: bandH, cuff: cuffH });
+/** Cut of the hooded and crewneck sweatshirts; the cut plan and the 3D form read the same numbers. */
+const SWEAT_CUT = { extraEase: 80, lengthExtra: 70, dropShoulder: 22, sleeveFull: 1.12, sleeveExtra: 70, frontNeckExtra: 15, hemBand: 60, cuff: 70 };
+
+function draftHoodie(M: Measures, crew = false, zip = false): { pieces: DraftPiece[]; info: Record<string, string> } {
+  const bandH = SWEAT_CUT.hemBand;
+  const cuffH = SWEAT_CUT.cuff;
+  const t = draftTop(M, { ...SWEAT_CUT, sleeve: 'long' });
   const k = M.m.chest / 980;
   const hh = 360 * Math.sqrt(k);
   const hd = 245 * Math.sqrt(k);
@@ -425,6 +442,21 @@ function draftHoodie(M: Measures): { pieces: DraftPiece[]; info: Record<string, 
     grain: [{ x: bandLen / 2, y: 10 }, { x: bandLen / 2, y: bandH * 2 - 10 }],
     extra: [{ id: 'band-fold', kind: 'fold', points: [{ x: 0, y: bandH }, { x: bandLen, y: bandH }], closed: false }],
   };
+  if (crew) {
+    const bands = neckBands(M, t);
+    return {
+      pieces: [t.front, t.back, t.sleeve, ...bands, cuff, band],
+      info: { 'Obvod hrudníka (hotový)': `${Math.round(t.dims.chest)} mm`, 'Dĺžka trupu': `${Math.round(t.dims.length)} mm`, 'Dĺžka rukáva': `${Math.round(t.dims.sleeveLen)} mm` },
+    };
+  }
+  if (zip) {
+    t.front.name = 'Predný diel (rozparok na zips)';
+    const zipLen = Math.round(t.dims.length - 40);
+    return {
+      pieces: [t.front, t.back, t.sleeve, hood, pocket, cuff, band],
+      info: { 'Obvod hrudníka (hotový)': `${Math.round(t.dims.chest)} mm`, 'Dĺžka trupu': `${Math.round(t.dims.length)} mm`, 'Dĺžka rukáva': `${Math.round(t.dims.sleeveLen)} mm`, 'Zips (celý, deliteľný)': `${zipLen} mm` },
+    };
+  }
   return {
     pieces: [t.front, t.back, t.sleeve, hood, pocket, cuff, band],
     info: { 'Obvod hrudníka (hotový)': `${Math.round(t.dims.chest)} mm`, 'Dĺžka trupu': `${Math.round(t.dims.length)} mm`, 'Dĺžka rukáva': `${Math.round(t.dims.sleeveLen)} mm` },
@@ -598,6 +630,10 @@ function draftAll(p: GarmentParams) {
   switch (p.garment) {
     case 'hoodie':
       return draftHoodie(M);
+    case 'zipHoodie':
+      return draftHoodie(M, false, true);
+    case 'sweatshirt':
+      return draftHoodie(M, true);
     case 'trousers':
       return draftTrousers(M);
     case 'skirt':
@@ -613,11 +649,11 @@ function draftAll(p: GarmentParams) {
 // Printable panels (artwork placement)
 // ---------------------------------------------------------------------------
 
-const PANEL_NAME: Record<PanelId, string> = { front: 'Predný diel', back: 'Zadný diel', sleeveL: 'Ľavý rukáv', sleeveR: 'Pravý rukáv' };
+const PANEL_NAME: Record<PanelId, string> = { front: 'Predný diel', back: 'Zadný diel', sleeveL: 'Ľavý rukáv', sleeveR: 'Pravý rukáv', neckF: 'Lemovka vpredu', neckB: 'Lemovka vzadu' };
 
 /** Garments that support print artwork. */
 export function garmentSupportsArtwork(garment: unknown): boolean {
-  return garment === 'tshirt' || garment === 'hoodie' || garment === 'tote' || garment === undefined;
+  return garment === 'tshirt' || garment === 'hoodie' || garment === 'zipHoodie' || garment === 'sweatshirt' || garment === 'tote' || garment === undefined;
 }
 
 /** Printable panels of the garment in their drafting frames (mm, y down). */
@@ -641,25 +677,32 @@ export function getPrintPanels(params: GarmentParams): PrintPanel[] {
           { id: 'top', label: 'Hore', x: cx, y: sb.minY + H * 0.22, width: Math.round(W * 0.5) },
         ];
       } else if (id === 'front') {
-        const hood = p.garment === 'hoodie';
+        const hood = p.garment === 'hoodie' || p.garment === 'zipHoodie' || p.garment === 'sweatshirt';
         presets = [
           { id: 'center-chest', label: 'Stred hrude', x: 0, y: H * (hood ? 0.3 : 0.34), width: Math.round(Math.min(300, W * 0.55)) },
           { id: 'left-chest', label: 'Ľavá hruď', x: W * 0.2, y: H * 0.24, width: 90 },
           { id: 'full-front', label: 'Celá predná', x: 0, y: H * 0.45, width: Math.round(W * 0.72) },
+          { id: 'front-bottom', label: 'Spodok vpredu', x: 0, y: H * 0.82, width: Math.round(Math.min(320, W * 0.6)) },
         ];
       } else if (id === 'back') {
         presets = [
           { id: 'upper-back', label: 'Hore na chrbte', x: 0, y: H * 0.2, width: Math.round(Math.min(320, W * 0.6)) },
           { id: 'center-back', label: 'Stred chrbta', x: 0, y: H * 0.42, width: Math.round(Math.min(340, W * 0.65)) },
           { id: 'neck', label: 'Pod golierom', x: 0, y: 75, width: 70 },
+          { id: 'back-bottom', label: 'Spodok vzadu', x: 0, y: H * 0.82, width: Math.round(Math.min(320, W * 0.6)) },
         ];
+      } else if (id === 'neckF' || id === 'neckB') {
+        presets = [{ id: 'collar', label: id === 'neckF' ? 'Predný golier' : 'Zadný golier', x: 0, y: H * 0.75, width: Math.round(W * 0.92) }];
       } else {
-        presets = [{ id: 'sleeve', label: 'Na rukáv', x: 0, y: Math.min(H * 0.45, 140), width: Math.round(Math.min(80, W * 0.35)) }];
+        presets = [
+          { id: 'sleeve', label: 'Na rukáv', x: 0, y: Math.min(H * 0.45, 140), width: Math.round(Math.min(80, W * 0.35)) },
+          { id: 'sleeve-hem', label: 'Lem rukáva', x: 0, y: H * 0.8, width: Math.round(W * 0.96) },
+        ];
       }
       out.push({ id, name: PANEL_NAME[id], seam: built.seam, cut: built.cut, bounds, anchor: { x: presets[0].x, y: presets[0].y }, printWidth: presets[0].width, presets });
     }
   }
-  const order: PanelId[] = ['front', 'back', 'sleeveL', 'sleeveR'];
+  const order: PanelId[] = ['front', 'back', 'sleeveL', 'sleeveR', 'neckF', 'neckB'];
   return out.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
 }
 
@@ -869,6 +912,10 @@ export interface GarmentObjectOptions {
   knitSize?: number;
   fabricStrength?: number;
   sheen?: number;
+  /** garment-washed look: faded patches and worn flecks (0 = none, 1 = heavy) */
+  wash?: number;
+  /** use the simulated reference tee as the catalogue form when it is loaded (short-sleeve T-shirt only) */
+  referenceForm?: boolean;
   /** 'marketing' fills the garment out like a ghost-mannequin catalogue shot, with calmer folds. */
   presentation?: 'realistic' | 'marketing';
 }
@@ -879,6 +926,8 @@ let FOLD_K = 1;
 let VOLUME_K = 1;
 /** Catalogue build: sleeves held out, no gravity settle, so the garment keeps its full, smooth shape. */
 let MARKETING = false;
+/** Share of the analytic catalogue folds kept as the seed for the buckling simulation (1 = old look). */
+let WRINKLE_SEED = 0.4;
 
 /** Print surface on a pattern-built mesh: every vertex carries its panel coordinates (mm). */
 interface MeshPrintSurface {
@@ -1101,10 +1150,12 @@ function patchGeometry(m: RegionMesh, pos: number[], back: boolean): THREE.Buffe
  * Folded rib band around a closed opening (neckline, waist): rises from the seam, rolls over
  * at the top edge and comes back down on the inside.
  */
-function ribBand(loop: THREE.Vector3[], height: number, tilt: number): THREE.BufferGeometry {
+function ribBand(loop: THREE.Vector3[], height: number, tilt: number, frontCount = 0): THREE.BufferGeometry {
   // Sample at yarn scale so the rolled collar has real rib relief in both renderers.
   const dense: THREE.Vector3[] = [];
+  let frontDense = 0;
   loop.forEach((a, i) => {
+    if (i === frontCount) frontDense = dense.length;
     const b = loop[(i + 1) % loop.length];
     // Six samples per 1.8 mm rib period; coarser sampling aliased the ribs into a sawtooth edge.
     const steps = Math.max(1, Math.ceil(a.distanceTo(b) / 0.0003));
@@ -1121,9 +1172,11 @@ function ribBand(loop: THREE.Vector3[], height: number, tilt: number): THREE.Buf
   const C = loop.reduce((a, p) => a.add(p), V(0, 0, 0)).multiplyScalar(1 / n);
   const span = Math.max(1, Math.round(0.005 / 0.0003));
   let run = 0;
+  const runs: number[] = [];
   for (let i = 0; i <= n; i++) {
     const P = loop[i % n];
     if (i > 0) run += P.distanceTo(loop[i - 1]);
+    runs.push(run);
     // the band leans toward the middle of the opening, so it forms a ring that narrows upward
     // Tangent over ~1 cm: neighbouring dense samples would kink the band at every original vertex.
     const T = loop[(i + span) % n].clone().sub(loop[(i + n - span) % n]).normalize();
@@ -1153,7 +1206,50 @@ function ribBand(loop: THREE.Vector3[], height: number, tilt: number): THREE.Buf
   g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
   g.setIndex(idx);
   g.computeVertexNormals();
+  g.userData.rib = { n, cols, runs, frontDense, profile: prof.map((q) => q[0]) };
   return g;
+}
+
+/**
+ * Print surfaces on the visible outer face of a rib band: the front half and the back half are
+ * separate panels (x = 0 at the neck centre, y from the fold down to the seam edge), so a print
+ * on the collar lands where the pattern piece says. Arc length is scaled by the rib stretch.
+ */
+function ribPrintSurfaces(g: THREE.BufferGeometry, bandW: number): MeshPrintSurface[] {
+  const info = g.userData.rib as { n: number; cols: number; runs: number[]; frontDense: number; profile: number[] } | undefined;
+  if (!info || info.frontDense < 3 || info.frontDense > info.n - 3) return [];
+  const { n, cols, runs, frontDense, profile } = info;
+  const pos = g.getAttribute('position') as THREE.BufferAttribute;
+  // The band is wound so its outer face points into the neck; the ink needs the outward side.
+  const pg = g.clone();
+  const nrm = pg.getAttribute('normal') as THREE.BufferAttribute;
+  for (let i = 0; i < nrm.count; i++) nrm.setXYZ(i, -nrm.getX(i), -nrm.getY(i), -nrm.getZ(i));
+  const ringX = (i: number) => pos.getX(i * cols);
+  const count = (n + 1) * cols;
+  const out: MeshPrintSurface[] = [];
+  for (const back of [false, true]) {
+    const from = back ? frontDense : 0;
+    const to = back ? n : frontDense; // rings [from, to)
+    let centre = from;
+    for (let i = from; i < to; i++) if (Math.abs(ringX(i)) < Math.abs(ringX(centre))) centre = i;
+    const lo = Math.max(from, centre - 2), hi = Math.min(to - 1, centre + 2);
+    const along = Math.sign(ringX(hi) - ringX(lo)) || 1;
+    // front: print x grows with world x; back is read from behind, so it grows against world x
+    const factor = (back ? -along : along) * 1000 * 0.86;
+    const px = new Float32Array(count);
+    const py = new Float32Array(count);
+    for (let i = from; i < to; i++) for (let j = 0; j < cols; j++) {
+      px[i * cols + j] = (runs[i] - runs[centre]) * factor;
+      py[i * cols + j] = bandW + (1 - (profile[j] ?? 0)) * bandW;
+    }
+    const tris: number[] = [];
+    for (let i = from; i < to - 1; i++) for (let j = 0; j < 4; j++) {
+      const a = i * cols + j, b = a + 1, c = a + cols, d = c + 1;
+      tris.push(a, c, b, b, c, d);
+    }
+    out.push({ panel: back ? 'neckB' : 'neckF', geo: pg, px, py, tris });
+  }
+  return out;
 }
 
 /** Closed opening loop: front edge on the front layer, back edge on the back layer. */
@@ -1189,16 +1285,14 @@ const REGION_CUFF = 4;
  */
 function buildTop(group: THREE.Group, p: GarmentParams, mat: THREE.Material, hoodie: boolean, hanger: boolean, finish: 'white' | 'birch'): MeshPrintSurface[] {
   const M = measures(p);
-  const hemBand = hoodie ? 60 : 0;
-  const cuffH = hoodie ? 70 : 0;
+  const crew = p.garment === 'sweatshirt';
+  const hood = hoodie && !crew;
+  const hemBand = hoodie ? SWEAT_CUT.hemBand : 0;
+  const cuffH = hoodie ? SWEAT_CUT.cuff : 0;
   const longSleeve = hoodie || p.sleeve === 'long';
   const t = draftTop(M, {
-    extraEase: hoodie ? 60 : 0,
-    lengthExtra: hoodie ? 40 : 0,
+    ...(hoodie ? SWEAT_CUT : { extraEase: 0, lengthExtra: 0, frontNeckExtra: 0, hemBand, cuff: cuffH }),
     sleeve: hoodie ? 'long' : p.sleeve,
-    frontNeckExtra: hoodie ? 15 : 0,
-    hemBand,
-    cuff: cuffH,
   });
   const F = t.front.edges;
   const neckF = F[0].pts;
@@ -1313,7 +1407,7 @@ function buildTop(group: THREE.Group, p: GarmentParams, mat: THREE.Material, hoo
   if (cuffH) for (let i = 0; i <= 8; i++) sleeveHemR.push(warp((hw2 * i) / 8, sLen));
   const sleeveOut = concat(foldR, endR, underR);
 
-  const bandHalf = corner.x * 0.85;
+  const bandHalf = corner.x * (hoodie ? 0.9 : 0.85);
   const bandSideR: Point[] = [corner, { x: bandHalf, y: hemY + hemBand }];
   const bottom: Point[] = hemBand ? [corner, { x: bandHalf, y: hemY + hemBand }, { x: 0, y: hemY + hemBand }, { x: -bandHalf, y: hemY + hemBand }, mirP(corner)] : hemPts;
 
@@ -1418,7 +1512,7 @@ function buildTop(group: THREE.Group, p: GarmentParams, mat: THREE.Material, hoo
     const [xl, yl] = sleeveLocal(q);
     const half = sleeveHalf(yl);
     // Flat where it is sewn to the body side (as deep as the armhole there), rounder toward the hem.
-    const ratio = 0.45 + 0.3 * smoothstep(ch * 0.5, ch + 150, yl);
+    const ratio = (hoodie ? 0.34 : 0.45) + (hoodie ? 0.2 : 0.3) * smoothstep(ch * 0.5, ch + 150, yl);
     const arc = ellipseArcAt(ratio, (2 * xl) / half - 1);
     const ra = half / (2 * arc.quarter);
     const th = arc.angle;
@@ -1454,7 +1548,8 @@ function buildTop(group: THREE.Group, p: GarmentParams, mat: THREE.Material, hoo
     roll: 38,
     profile: (q) => 1 - 0.25 * Math.min(1, Math.max(0, (q.y - ad) / (yBot - ad))),
     fold: (q, back) => {
-      if (MARKETING) return marketingFold(q, back, inBodyOf(q, back));
+      // The analytic field only seeds the folds; the wrinkle relaxation below grows the real ones.
+      if (MARKETING) return marketingFold(q, back, inBodyOf(q, back)) * WRINKLE_SEED;
       const inBody = pointInPolygon(q.x, q.y, back ? bodyPolyB : bodyPolyF);
       if (inBody) {
         const phase = back ? 1.1 : 0;
@@ -1575,7 +1670,9 @@ function buildTop(group: THREE.Group, p: GarmentParams, mat: THREE.Material, hoo
     if (hem) hem.name = 'rolled-sleeve-hem';
   }
   // ---- neckline: rib band (T-shirt) or the rim where the hood is sewn in (hoodie) ----
-  addMesh(group, ribBand(openingLoop(spec, neckF, neckB), hoodie ? 0.032 : 0.022, hoodie ? 1.1 : 0.8), mat);
+  const rib = ribBand(openingLoop(spec, neckF, neckB), hoodie ? 0.032 : 0.022, hoodie ? 1.1 : 0.8, neckF.length);
+  addMesh(group, rib, mat);
+  if (!hood) surfaces.push(...ribPrintSurfaces(rib, 25));
   const depthAt = (q: Point, back: boolean) => shellDepth(spec, q, back);
   const toWorld = (q: Point, z: number, back: boolean) => shellWorld(spec, q, z, back);
   // Twin-needle cover stitch sits ~2 cm inside the hem, never on the silhouette edge.
@@ -1600,7 +1697,7 @@ function buildTop(group: THREE.Group, p: GarmentParams, mat: THREE.Material, hoo
     for (const path of [armR, mir(armR)]) sewn(path, false);
   }
 
-  if (!hoodie) {
+  if (!hood) {
     // woven size label inside the back neck
     const ly = neckB[Math.floor(neckB.length / 2)].y + 12;
     const label = new THREE.PlaneGeometry(0.036, 0.012);
@@ -1609,7 +1706,7 @@ function buildTop(group: THREE.Group, p: GarmentParams, mat: THREE.Material, hoo
     lm.castShadow = false;
   }
 
-  if (hoodie) {
+  if (hood) {
     const k = M.m.chest / 980;
     // hood laid down over the back: a padded two-layer shield hanging from the back neckline
     const hk = Math.sqrt(k);
@@ -1669,11 +1766,36 @@ function buildTop(group: THREE.Group, p: GarmentParams, mat: THREE.Material, hoo
 
   const slope = (SP.y - shoulderR[0].y) / (SP.x - nw) + SHOULDER_DROP;
   const support = { top: spec.topW / 1000, neckWidth: nw / 1000, halfWidth: Math.min(SP.x / 1000 - 0.05, 0.205), slope };
-  const settled = MARKETING ? { displacement: () => new THREE.Vector3(), particles: 0, constraints: 0 } : settleCloth(cloth, support);
+  const settled = MARKETING && FOLD_K > 0 ? relaxWrinkles(cloth.map((c, i) => ({ geometry: c.geometry, draft: layers[i].mesh.pts, sewn: c.sewn, pinned: c.pinned })), {
+    excess: (m, d, k) => {
+      const back = k === 1;
+      const low = smoothstep(ad - 40, yBot - 40, m.y);
+      const rib = hemBand ? 1 - smoothstep(hemY - 60, hemY, m.y) : 1;
+      if (inBodyOf(m, back)) {
+        // Loose body: surplus width gathers into vertical folds toward the hem, a little height
+        // gathers above it, and the armhole drags diagonal folds across the chest.
+        const arm = Math.exp(-((distToSegs(m.x, m.y, armSegs) / 55) ** 2));
+        if (hoodie) {
+          // Blouson over the rib band: the surplus gathers just above it; the chest stays calm.
+          const above = smoothstep(hemY - 190, hemY - 20, m.y) * rib;
+          return FOLD_K * ((0.008 + 0.075 * above) * d.x * d.x + 0.004 * low * d.y * d.y + 0.014 * arm);
+        }
+        return FOLD_K * ((0.012 + 0.05 * low * rib) * d.x * d.x + 0.006 * low * d.y * d.y + 0.03 * arm);
+      }
+      const [, yl] = sleeveLocal(m);
+      if (hoodie) {
+        // Long sleeve: the forearm bunches into short transverse folds above the rib cuff.
+        const along = d.x * dX + d.y * dY;
+        const cuffZone = smoothstep(0.45 * sLen, sLen, yl);
+        return FOLD_K * (0.01 + 0.012 * smoothstep(0, sLen, yl) + 0.075 * cuffZone * along * along);
+      }
+      return FOLD_K * (0.018 + 0.022 * smoothstep(0, sLen, yl));
+    },
+  }) : MARKETING ? { displacement: () => new THREE.Vector3(), particles: 0, constraints: 0 } : settleCloth(cloth, support);
   const shells = new Set(cloth.map((c) => c.geometry));
   const vertex = new THREE.Vector3();
   group.updateMatrixWorld(true);
-  if (!MARKETING) group.traverse((o) => {
+  group.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
     const geo = mesh.geometry;
@@ -1711,7 +1833,7 @@ function buildTop(group: THREE.Group, p: GarmentParams, mat: THREE.Material, hoo
     }
     colors.needsUpdate = true;
   }
-  group.userData.cloth = { particles: settled.particles, constraints: settled.constraints, seamPairs };
+  group.userData.cloth = { particles: settled.particles, constraints: settled.constraints, seamPairs, peak: 'peak' in settled ? settled.peak : 0 };
   if (hanger) addHanger(group, support, finish);
   return surfaces;
 }
@@ -2005,6 +2127,34 @@ function buildTote(group: THREE.Group, p: GarmentParams, mat: THREE.Material): M
   return surfaces;
 }
 
+
+/**
+ * Catalogue T-shirt built from the reference tee mesh. Size follows the drafted chest and body length;
+ * print panels are mapped through the mesh's own flat-pattern UVs.
+ */
+function buildReferenceTop(group: THREE.Group, p: GarmentParams, mat: THREE.MeshPhysicalMaterial, model: 'tee' | 'sweatshirt' | 'hoodie' = 'tee'): MeshPrintSurface[] | null {
+  const ref = model === 'hoodie' ? referenceHoodie() : model === 'sweatshirt' ? referenceSweatshirt() : referenceTee();
+  if (!ref) return null;
+  const heavy = model !== 'tee';
+  const t = heavy
+    ? draftTop(measures(p), { ...SWEAT_CUT, sleeve: 'long' })
+    : draftTop(measures(p), { extraEase: 0, lengthExtra: 0, sleeve: 'short', frontNeckExtra: 0, hemBand: 0, cuff: 0 });
+  const chest = model === 'hoodie' ? REFERENCE_HOODIE_CHEST : model === 'sweatshirt' ? REFERENCE_SWEATSHIRT_CHEST : REFERENCE_TEE_CHEST;
+  const length = model === 'hoodie' ? REFERENCE_HOODIE_LENGTH : model === 'sweatshirt' ? REFERENCE_SWEATSHIRT_LENGTH : REFERENCE_TEE_LENGTH;
+  const sx = THREE.MathUtils.clamp(t.dims.chest / chest, 0.6, 1.5);
+  const sy = THREE.MathUtils.clamp(t.dims.length / length, 0.7, 1.4);
+  const built = buildReferenceGeometry(ref, sx, sy, (n) => marketingShade(n), p.garment === 'zipHoodie');
+  mat.side = THREE.DoubleSide;
+  addMesh(group, built.geometry, mat);
+  if (built.label) {
+    const label = new THREE.MeshPhysicalMaterial({ color: 0xece8dc, roughness: 0.8, sheen: 0.6, side: THREE.DoubleSide });
+    addMesh(group, built.label, label);
+  }
+  if (built.zipTape) addMesh(group, built.zipTape, new THREE.MeshPhysicalMaterial({ color: 0x2c2c2f, roughness: 0.8, sheen: 0.4, side: THREE.DoubleSide }));
+  if (built.zipTeeth) addMesh(group, built.zipTeeth, new THREE.MeshPhysicalMaterial({ color: 0xc9c9ce, metalness: 0.9, roughness: 0.32, side: THREE.DoubleSide }));
+  return built.surfaces.map((s) => ({ panel: s.panel as PanelId, geo: built.geometry, px: s.px, py: s.py, tris: s.tris }));
+}
+
 /** Transparent overlay that carries a panel texture on a pattern-built garment mesh. */
 function meshPrintOverlay(s: MeshPrintSurface, tex: PanelTexture): THREE.Mesh {
   const pos = s.geo.getAttribute('position') as THREE.BufferAttribute;
@@ -2055,7 +2205,8 @@ export function buildGarmentObject(params: GarmentParams, materialId: string, op
   const group = new THREE.Group();
   outer.add(group);
   const marketing = options.presentation === 'marketing';
-  if (marketing && /cotton|jersey|fleece|knit/i.test(mat.name)) applyHeather(mat);
+  if ((options.wash ?? 0) > 0 && /cotton|jersey|fleece|knit/i.test(mat.name)) applyWash(mat, options.wash);
+  else if (marketing && /cotton|jersey|fleece|knit/i.test(mat.name)) applyHeather(mat);
   // Inside faces, seen through the neck, sleeves and hem, sit in the shade of the garment itself.
   mat.onBeforeCompile = (shader) => {
     shader.fragmentShader = shader.fragmentShader.replace(
@@ -2071,8 +2222,16 @@ export function buildGarmentObject(params: GarmentParams, materialId: string, op
   let surfaces: MeshPrintSurface[] = [];
   switch (p.garment) {
     case 'hoodie':
-      surfaces = buildTop(group, p, mat, true, !!options.hanger, options.hangerFinish ?? 'white');
+    case 'zipHoodie': {
+      const reference = marketing && options.referenceForm !== false ? buildReferenceTop(group, p, mat, 'hoodie') : null;
+      surfaces = reference ?? buildTop(group, p, mat, true, !!options.hanger, options.hangerFinish ?? 'white');
       break;
+    }
+    case 'sweatshirt': {
+      const reference = marketing && options.referenceForm !== false ? buildReferenceTop(group, p, mat, 'sweatshirt') : null;
+      surfaces = reference ?? buildTop(group, p, mat, true, !!options.hanger, options.hangerFinish ?? 'white');
+      break;
+    }
     case 'trousers':
       buildTrousers(group, p, mat);
       break;
@@ -2082,8 +2241,11 @@ export function buildGarmentObject(params: GarmentParams, materialId: string, op
     case 'tote':
       surfaces = buildTote(group, p, mat);
       break;
-    default:
-      surfaces = buildTop(group, p, mat, false, !!options.hanger, options.hangerFinish ?? 'white');
+    default: {
+      const reference = marketing && options.referenceForm !== false && p.garment === 'tshirt' && p.sleeve === 'short'
+        ? buildReferenceTop(group, p, mat) : null;
+      surfaces = reference ?? buildTop(group, p, mat, false, !!options.hanger, options.hangerFinish ?? 'white');
+    }
   }
   FOLD_K = 1;
   VOLUME_K = 1;

@@ -86,6 +86,40 @@ Viewer používa procedurálne HDR prostredie, predvolene `studio`, expozíciu 1
 lineárny výpočet osvetlenia a sRGB výstup. Path tracer má 6 odrazov a výstup
 Studio Render sa počíta samostatne v rozlíšení 3840 × 2160.
 
+## Potlač na lemovke, úpravy obrázkov a umytá látka
+
+- **Lemovka výstrihu** je teraz dvojica dielov (predná a zadná polovica), každá s vlastným
+  tlačiteľným panelom `neckF` / `neckB`. Os x = 0 je stred výstrihu, y ide od zhybu (horná
+  hrana goliera) po okraj prišitia. Dĺžka panela je dĺžka výstrihu × 0,86 (naťahovanie rebra).
+  Potlač sa v 3D obtáča okolo rebrového goliera, zadná polovica sa číta zozadu. Mikina
+  (kapucňa) lemovku netlačí.
+- **Úpravy obrázkov** v karte Dizajn: zrkadliť (aj text), invertovať, odtieň (±180°), sýtosť
+  (0 – 200 %), vyplniť farbou a raster. Spracované pixely (max. 1536 px, cache 12 položiek)
+  používa 3D náhľad aj SVG/PDF export, takže všetky výstupy sú zhodné. DXF potlač nemá.
+- **Umytie látky** (Materiál → Vzhľad, `wash`): veľké vyblednuté škvrny a jemné vlákna na
+  dlaždici 0,4 m. Mapa je v priemere tmavšia a základná farba sa o rovnaký podiel zosvetlí,
+  takže priemerná farba ostáva a vyblednuté miesta môžu byť svetlejšie (aj na čiernej látke).
+- **Pozadie a svetlo** (Render → Odevné štúdio): sila a otočenie HDRI, jas pozadia, kontrast
+  svetla na pozadí a invertovanie smeru svetla (zrkadlí hlavné, výplňové, zadné svetlo aj
+  vzory listov a okna). „Uložiť ako predvolené“ uloží nastavenie do `localStorage`; použije sa
+  v nových projektoch, ktoré ešte nemajú vlastné nastavenie.
+- Nové predvoľby umiestnenia: spodok vpredu / vzadu, lem rukáva, predný a zadný golier.
+
+## Záhyby v marketingovom zobrazení
+
+Analytické katalógové záhyby (sínusovky a tri hrebene) slúžia už len ako 40 % semienko.
+Skutočné záhyby vznikajú v `engine/fabric-wrinkle.ts` vyboulením z tlaku: každá hrana
+dostane o niečo viac látky, než sa zmestí do tvaru (`excess` v `buildTop`). Vodorovné hrany
+v dolnej časti trupu dostávajú najviac (až ~6 %), takže vznikajú zvislé záhyby k lemu;
+okolo podpazušia ťahá diagonálne záhyby ďalšia zložka a rukávy majú všesmerové riasenie.
+Ťahové obmedzenia držia dĺžky hrán, slabá dotyčnicová pružina drží obrys a bi-harmonické
+tlmenie normálovej odchýlky určuje vlnovú dĺžku záhybov (približne 6 cm). Výsledok je
+deterministický (jediné semienko je hash indexu vrcholu), maximálna odchýlka je 14 mm
+a údolia dostávajú zapečené zatienenie. Stehy a lemy rukáva sa posúvajú s látkou.
+Posuvník „Vrásky látky“ škáluje množstvo prebytočnej látky; pri 0 % sa simulácia vynechá.
+Zostavenie marketingového trička je preto približne 1 s (predtým asi 0,2 s).
+Realistické zobrazenie (visiace na ramienku) sa nezmenilo.
+
 ## Látka a obmedzenia
 
 Predvolená normal mapa úpletu má 1024² pixelov na dlaždicu 128 mm, melír má 512² pixelov.
@@ -142,3 +176,15 @@ samotný exportovaný GLB stenu neobsahuje.
 Workspace zámerne vylučuje natívne build závislosti Windows v `pnpm-workspace.yaml`.
 Na lokálny build vo Windows treba balíky `@rollup/rollup-win32-x64-msvc`, `@esbuild/win32-x64`,
 `lightningcss-win32-x64-msvc` a `@tailwindcss/oxide-win32-x64-msvc` doplniť ručne do `node_modules`.
+
+## Referenčný strih trička (CLO3D)
+
+V katalógovom (marketing) zobrazení sa krátke tričko stavia z nasimulovanej CLO3D siete `public/models/reference-tee.bin` (1,3 MB; konverzia `scripts/reference-tee/convert.py` z OBJ). UV ostrovy sú strihové diely, takže potlač (predok, chrbát, rukávy, lemovka výstrihu) sa mapuje cez súradnice dielu. Sieť sa škáluje podľa obvodu hrude a dĺžky; strihový plán (rezanie) zostáva parametrický. Prepínač „Referenčný strih (CLO3D)“ je v Štúdiu pod Vzhľad; pri dlhom rukáve, mikine alebo nenačítanom súbore sa použije parametrický tvar.
+
+## Mikina bez kapucne (crewneck) – referenčný strih
+
+Nový odev `sweatshirt` používa v katalógovom zobrazení nasimulovanú CLO3D sieť `public/models/reference-sweatshirt.bin` (5,9 MB, 102 tis. vrcholov, načíta sa až pri výbere tohto odevu; konverzia `scripts/reference-sweatshirt/convert.py` z OBJ). Export z CLO je obojstranný (každý diel dvakrát, 0,2–0,4 mm od seba) a obsahuje stehy, preto konvertor ponechá jednu vrstvu tela, rukávov, rebrovaného pása, manžiet a zloženej lemovky výstrihu a sieť zväčší ×2 (simulácia je v polovičnej mierke). Potlač (predok, chrbát, rukávy, lemovka) sa mapuje cez UV ostrovy. Strihový plán používa tie isté hodnoty `SWEAT_CUT` ako 3D tvar mikiny s kapucňou (spustené rameno, plnší dlhší rukáv, dlhšie telo). Bez siete (alebo s vypnutým prepínačom „Referenčný strih“) sa použije parametrický tvar bez kapucne a vrecka.
+
+## Mikina na zips s kapucňou a mikina bez zipsu – referenčný strih
+
+Odev `zipHoodie` aj pôvodná mikina `hoodie` používajú v katalógovom zobrazení tú istú nasimulovanú CLO3D sieť `public/models/reference-hoodie.bin` (7 MB, 123 tis. vrcholov; načíta sa pri výbere mikiny; konverzia `scripts/reference-hoodie/convert.py`). Sieť má zadný diel, dve polovice predného dielu, rukávy, kapucňu s lemovaním, rebrový pás, manžety, dve polovice klokanieho vrecka a zips (páska + zúbky, samostatné časti). Obojstranný export a pásiky záševkov konvertor vyradí. Otvor vpredu (≈9 mm) pri mikine bez zipsu zatvárajú „mostíky“ (`part = 4`) cez predné polovice, vrecko a rebrový pás; pri zipsovej verzii sa vynechajú a otvor zakrýva zips. Potlač (predok cez obe polovice, chrbát, rukávy) ide cez UV ostrovy. Šnúrky kapucne sieť nemá. Strih na rezanie je parametrický (`SWEAT_CUT`), predný diel zipsu je v pláne len pomenovaný „rozparok na zips“. Bez siete alebo s vypnutým prepínačom sa použije parametrický tvar.

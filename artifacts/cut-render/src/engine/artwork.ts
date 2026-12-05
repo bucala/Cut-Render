@@ -9,9 +9,9 @@
 import * as THREE from 'three';
 import type { Bounds, Point } from './types';
 
-export type PanelId = 'front' | 'back' | 'sleeveL' | 'sleeveR';
+export type PanelId = 'front' | 'back' | 'sleeveL' | 'sleeveR' | 'neckF' | 'neckB';
 
-export const PANEL_IDS: PanelId[] = ['front', 'back', 'sleeveL', 'sleeveR'];
+export const PANEL_IDS: PanelId[] = ['front', 'back', 'sleeveL', 'sleeveR', 'neckF', 'neckB'];
 
 export interface ArtworkLayer {
   id: string;
@@ -31,6 +31,18 @@ export interface ArtworkLayer {
   src?: string;
   /** image height / width */
   aspect?: number;
+  /** mirror left-right (applies to images and text) */
+  mirror?: boolean;
+  /** image adjustments, applied before the print is drawn or exported */
+  invert?: boolean;
+  /** hue rotation in degrees (-180..180) */
+  hue?: number;
+  /** saturation multiplier (0..2, 1 = unchanged) */
+  saturation?: number;
+  /** recolour every opaque pixel with this colour (#rrggbb) */
+  fill?: string;
+  /** convert to a dot raster, like a screen print */
+  halftone?: boolean;
   text?: string;
   font?: string;
   /** text size (font size) in mm */
@@ -94,10 +106,18 @@ export function sanitizeArtwork(value: unknown): ArtworkLayer[] {
       opacity: clamp(finite(r.opacity, 1), 0, 1),
       width: clamp(finite(r.width, 200), 5, 2000),
     };
+    if (r.mirror === true) layer.mirror = true;
     if (kind === 'image') {
       if (typeof r.src !== 'string' || !r.src.startsWith('/objects/')) continue;
       layer.src = r.src;
       layer.aspect = clamp(finite(r.aspect, 1), 0.02, 50);
+      if (r.invert === true) layer.invert = true;
+      if (r.halftone === true) layer.halftone = true;
+      const hue = clamp(finite(r.hue, 0), -180, 180);
+      if (hue) layer.hue = hue;
+      const sat = clamp(finite(r.saturation, 1), 0, 2);
+      if (sat !== 1) layer.saturation = sat;
+      if (typeof r.fill === 'string' && /^#[0-9a-f]{6}$/i.test(r.fill)) layer.fill = r.fill;
     } else {
       layer.text = typeof r.text === 'string' ? r.text.slice(0, 400) : 'Text';
       layer.font = ARTWORK_FONTS.some((f) => f.family === r.font) ? (r.font as string) : ARTWORK_FONTS[0].family;
@@ -295,6 +315,117 @@ function tracePoly(ctx: CanvasRenderingContext2D, pts: Point[]) {
   ctx.closePath();
 }
 
+
+// ---------------------------------------------------------------------------
+// Image adjustments (invert, hue, saturation, fill colour, halftone)
+// ---------------------------------------------------------------------------
+
+/** True when the layer needs its pixels reprocessed before it is drawn. */
+export function hasImageAdjust(l: ArtworkLayer): boolean {
+  return l.kind === 'image' && !!(l.invert || l.halftone || l.fill || l.hue || (l.saturation !== undefined && l.saturation !== 1));
+}
+
+const ADJUST_LIMIT = 1536;
+const adjusted = new Map<string, HTMLCanvasElement>();
+
+function adjustKey(l: ArtworkLayer): string {
+  return [l.src, l.invert ? 1 : 0, l.hue ?? 0, l.saturation ?? 1, l.fill ?? '', l.halftone ? 1 : 0].join('|');
+}
+
+/** Pixel-processed copy of the layer's image (cached), or null while the image is loading. */
+export function adjustedImage(l: ArtworkLayer): HTMLCanvasElement | HTMLImageElement | null {
+  if (!l.src) return null;
+  const img = getArtworkImage(l.src);
+  if (!img) return null;
+  if (!hasImageAdjust(l)) return img;
+  const key = adjustKey(l);
+  const hit = adjusted.get(key);
+  if (hit) {
+    adjusted.delete(key);
+    adjusted.set(key, hit);
+    return hit;
+  }
+  const k = Math.min(1, ADJUST_LIMIT / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+  const w = Math.max(1, Math.round((img.naturalWidth || 1) * k));
+  const h = Math.max(1, Math.round((img.naturalHeight || 1) * k));
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!ctx) return img;
+  ctx.drawImage(img, 0, 0, w, h);
+  let data: ImageData;
+  try {
+    data = ctx.getImageData(0, 0, w, h);
+  } catch {
+    return img; // tainted canvas: show the original rather than nothing
+  }
+  const px = data.data;
+  const fill = l.fill ? [parseInt(l.fill.slice(1, 3), 16), parseInt(l.fill.slice(3, 5), 16), parseInt(l.fill.slice(5, 7), 16)] : null;
+  const sat = l.saturation ?? 1;
+  const a = ((l.hue ?? 0) * Math.PI) / 180;
+  const cs = Math.cos(a), sn = Math.sin(a);
+  // saturation first, then hue rotation (same luminance weights as the CSS filters)
+  const S = [
+    0.213 + 0.787 * sat, 0.715 - 0.715 * sat, 0.072 - 0.072 * sat,
+    0.213 - 0.213 * sat, 0.715 + 0.285 * sat, 0.072 - 0.072 * sat,
+    0.213 - 0.213 * sat, 0.715 - 0.715 * sat, 0.072 + 0.928 * sat,
+  ];
+  const Hm = [
+    0.213 + cs * 0.787 - sn * 0.213, 0.715 - cs * 0.715 - sn * 0.715, 0.072 - cs * 0.072 + sn * 0.928,
+    0.213 - cs * 0.213 + sn * 0.143, 0.715 + cs * 0.285 + sn * 0.14, 0.072 - cs * 0.072 - sn * 0.283,
+    0.213 - cs * 0.213 - sn * 0.787, 0.715 - cs * 0.715 + sn * 0.715, 0.072 + cs * 0.928 + sn * 0.072,
+  ];
+  const M: number[] = [];
+  for (let r = 0; r < 3; r++) for (let c = 0; c < 3; c++) M.push(Hm[r * 3] * S[c] + Hm[r * 3 + 1] * S[3 + c] + Hm[r * 3 + 2] * S[6 + c]);
+  const clamp255 = (v: number) => (v < 0 ? 0 : v > 255 ? 255 : v);
+  for (let i = 0; i < px.length; i += 4) {
+    if (fill) {
+      px[i] = fill[0]; px[i + 1] = fill[1]; px[i + 2] = fill[2];
+      continue;
+    }
+    let r = px[i], g = px[i + 1], b = px[i + 2];
+    if (l.invert) { r = 255 - r; g = 255 - g; b = 255 - b; }
+    px[i] = clamp255(M[0] * r + M[1] * g + M[2] * b);
+    px[i + 1] = clamp255(M[3] * r + M[4] * g + M[5] * b);
+    px[i + 2] = clamp255(M[6] * r + M[7] * g + M[8] * b);
+  }
+  ctx.putImageData(data, 0, 0);
+  let out = canvas;
+  if (l.halftone) {
+    const cell = Math.max(5, Math.round(Math.max(w, h) / 80));
+    const dots = document.createElement('canvas');
+    dots.width = w;
+    dots.height = h;
+    const dctx = dots.getContext('2d');
+    if (dctx) {
+      for (let cy = 0; cy < h; cy += cell) for (let cx = 0; cx < w; cx += cell) {
+        let ar = 0, ag = 0, ab = 0, aa = 0, n = 0;
+        const x1 = Math.min(w, cx + cell), y1 = Math.min(h, cy + cell);
+        for (let y = cy; y < y1; y++) for (let x = cx; x < x1; x++) {
+          const i = (y * w + x) * 4;
+          const al = px[i + 3] / 255;
+          ar += px[i] * al; ag += px[i + 1] * al; ab += px[i + 2] * al; aa += al; n++;
+        }
+        if (aa < 0.02 * n) continue;
+        const lum = (0.2126 * ar + 0.7152 * ag + 0.0722 * ab) / (255 * aa);
+        // brighter, more opaque cells get bigger dots
+        const cover = Math.min(1, (aa / n) * (0.25 + 0.75 * lum));
+        const radius = (cell * 0.72) * Math.sqrt(cover);
+        if (radius < 0.4) continue;
+        dctx.fillStyle = `rgb(${Math.round(ar / aa)},${Math.round(ag / aa)},${Math.round(ab / aa)})`;
+        dctx.beginPath();
+        dctx.arc(cx + cell / 2, cy + cell / 2, radius, 0, Math.PI * 2);
+        dctx.fill();
+      }
+      out = dots;
+    }
+  }
+  adjusted.set(key, out);
+  if (adjusted.size > 12) adjusted.delete(adjusted.keys().next().value!);
+  return out;
+}
+
 /**
  * Draw the panel's visible layers onto a canvas whose current transform maps
  * panel millimetres to pixels. Optionally clipped to a polygon (panel frame).
@@ -311,9 +442,10 @@ export function drawArtwork(ctx: CanvasRenderingContext2D, layers: ArtworkLayer[
     ctx.save();
     ctx.translate(l.x, l.y);
     ctx.rotate((l.rotation * Math.PI) / 180);
+    if (l.mirror) ctx.scale(-1, 1);
     ctx.globalAlpha = l.opacity;
     if (l.kind === 'image' && l.src) {
-      const img = getArtworkImage(l.src);
+      const img = adjustedImage(l);
       const w = l.width;
       const h = w * (l.aspect ?? 1);
       if (img) ctx.drawImage(img, -w / 2, -h / 2, w, h);
@@ -346,12 +478,15 @@ export function artworkSvg(layers: ArtworkLayer[], panel: PanelId, href: (src: s
   const out: string[] = [];
   for (const l of layers) {
     if (!l.visible || l.panel !== panel) continue;
-    const tr = `translate(${fx(l.x)} ${fx(l.y)})${l.rotation ? ` rotate(${fx(l.rotation)})` : ''}`;
+    const tr = `translate(${fx(l.x)} ${fx(l.y)})${l.rotation ? ` rotate(${fx(l.rotation)})` : ''}${l.mirror ? ' scale(-1 1)' : ''}`;
     const op = l.opacity < 1 ? ` opacity="${fx(l.opacity)}"` : '';
     if (l.kind === 'image' && l.src) {
       const w = l.width;
       const h = w * (l.aspect ?? 1);
-      out.push(`<image transform="${tr}"${op} x="${fx(-w / 2)}" y="${fx(-h / 2)}" width="${fx(w)}" height="${fx(h)}" preserveAspectRatio="none" href="${escapeXml(href(l.src))}"/>`);
+      // adjusted images are embedded as the processed pixels so every export matches the 3D view
+      const processed = hasImageAdjust(l) ? adjustedImage(l) : null;
+      const source = processed instanceof HTMLCanvasElement ? processed.toDataURL('image/png') : href(l.src);
+      out.push(`<image transform="${tr}"${op} x="${fx(-w / 2)}" y="${fx(-h / 2)}" width="${fx(w)}" height="${fx(h)}" preserveAspectRatio="none" href="${escapeXml(source)}"/>`);
     } else if (l.kind === 'text') {
       const size = l.size ?? 40;
       const lines = textLines(l);

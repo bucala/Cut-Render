@@ -2,6 +2,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Viewer } from '../src/engine/viewer';
+import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
+import * as THREE from 'three';
+import { loadReferenceHoodie, loadReferenceSweatshirt, loadReferenceTee } from '../src/engine/reference-tee';
+import { primeArtworkImage } from '../src/engine/artwork';
 import { buildGarmentObject, defaultGarmentParams, type GarmentId, type GarmentObjectOptions, type GarmentParams } from '../src/engine/apparel';
 
 function EngineQA() {
@@ -25,6 +29,24 @@ function EngineQA() {
     setViewer(v);
     Object.assign(window, { garmentQA: {
       viewer: v,
+      ready: Promise.all([loadReferenceTee(), loadReferenceSweatshirt(), loadReferenceHoodie()]),
+      loadObj: async (url: string, color = '#b8b8bc') => {
+        const text = await (await fetch(url)).text();
+        const obj = new OBJLoader().parse(text);
+        obj.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) { m.geometry.computeVertexNormals(); m.material = new THREE.MeshPhysicalMaterial({ color, roughness: 0.9, sheen: 0.5, side: THREE.DoubleSide }); m.castShadow = true; m.receiveShadow = true; } });
+        obj.scale.setScalar(0.001);
+        const box = new THREE.Box3().setFromObject(obj); const c = box.getCenter(new THREE.Vector3());
+        const g = new THREE.Group(); g.add(obj); obj.position.set(-c.x, -box.min.y, -c.z);
+        g.userData.fabricColor = color;
+        v.setContent(g, { frame: true }); v.setGarmentPresentation('marketing');
+        return JSON.stringify(box.getSize(new THREE.Vector3()));
+      },
+      /** Register a local image as an uploaded print (`/objects/<name>`), resolved once decoded. */
+      prime: (name: string, dataUrl: string) => new Promise<void>((resolve) => {
+        const img = new Image();
+        img.onload = () => { primeArtworkImage(`/objects/${name}`, img); resolve(); };
+        img.src = dataUrl;
+      }),
       build: (id: GarmentId, options: GarmentObjectOptions = {}, params: Partial<GarmentParams> = {}) => {
         const start = performance.now();
         const obj = buildGarmentObject({ ...defaultGarmentParams(id), ...params }, 'cotton-jersey', { hanger: true, presentation: 'marketing', ...options });
