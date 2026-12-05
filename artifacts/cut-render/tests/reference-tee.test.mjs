@@ -15,7 +15,7 @@ const load = (file) => {
   return parseReferenceTee(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength));
 };
 
-for (const file of ['reference-tee.bin', 'reference-sweatshirt.bin']) {
+for (const [file, lastPanel] of [['reference-tee.bin', 6], ['reference-sweatshirt.bin', 6], ['reference-hoodie.bin', 4]]) {
   test(`${file} parses with every panel populated`, () => {
     const model = load(file);
     assert.ok(model.count > 1000);
@@ -24,7 +24,7 @@ for (const file of ['reference-tee.bin', 'reference-sweatshirt.bin']) {
     for (const i of model.index) if (i > top) top = i;
     assert.ok(top < model.count);
     const used = new Set(model.panel);
-    for (let i = 1; i < REFERENCE_PANELS.length; i++) assert.ok(used.has(i), `panel ${REFERENCE_PANELS[i]} missing`);
+    for (let i = 1; i <= lastPanel; i++) assert.ok(used.has(i), `panel ${REFERENCE_PANELS[i]} missing`);
     for (const v of model.py) assert.ok(Number.isFinite(v), 'print frame must be finite');
   });
 }
@@ -37,4 +37,16 @@ test('sweatshirt has a cut plan and print panels without hood or pocket', () => 
   assert.ok(plan.pieces.length >= 5);
   const ids = getPrintPanels(params).map((p) => p.id);
   for (const id of ['front', 'back', 'sleeveL', 'sleeveR', 'neckF', 'neckB']) assert.ok(ids.includes(id), id);
+});
+
+test('zip hoodie keeps the hood, pocket and zipper pieces; pullover hoodie shares the cut', () => {
+  const zip = generateGarmentPlan(defaultGarmentParams('zipHoodie'));
+  const names = zip.pieces.map((p) => p.name).join('|');
+  assert.match(names, /Kapucňa/);
+  assert.match(names, /vrecko/i);
+  assert.match(names, /zips/i);
+  const pull = generateGarmentPlan(defaultGarmentParams('hoodie'));
+  assert.equal(pull.pieces.length, zip.pieces.length);
+  const ids = getPrintPanels(defaultGarmentParams('zipHoodie')).map((p) => p.id);
+  for (const id of ['front', 'back', 'sleeveL', 'sleeveR']) assert.ok(ids.includes(id), id);
 });

@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client';
 import { Viewer } from '../src/engine/viewer';
 import { OBJLoader } from 'three/examples/jsm/loaders/OBJLoader.js';
 import * as THREE from 'three';
-import { loadReferenceSweatshirt, loadReferenceTee } from '../src/engine/reference-tee';
+import { loadReferenceHoodie, loadReferenceSweatshirt, loadReferenceTee } from '../src/engine/reference-tee';
 import { primeArtworkImage } from '../src/engine/artwork';
 import { buildGarmentObject, defaultGarmentParams, type GarmentId, type GarmentObjectOptions, type GarmentParams } from '../src/engine/apparel';
 
@@ -29,7 +29,7 @@ function EngineQA() {
     setViewer(v);
     Object.assign(window, { garmentQA: {
       viewer: v,
-      ready: Promise.all([loadReferenceTee(), loadReferenceSweatshirt()]),
+      ready: Promise.all([loadReferenceTee(), loadReferenceSweatshirt(), loadReferenceHoodie()]),
       loadObj: async (url: string, color = '#b8b8bc') => {
         const text = await (await fetch(url)).text();
         const obj = new OBJLoader().parse(text);

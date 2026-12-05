@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { hangerHeight, hangerDepth, settleCloth, type ClothPanel, type ClothSupport } from './cloth-drape';
 import { cornerRounder, lockstitchGeometry, sleeveSideClearance, weldClosedSeams } from './garment-finishing';
 import { relaxWrinkles } from './fabric-wrinkle';
-import { REFERENCE_SWEATSHIRT_CHEST, REFERENCE_SWEATSHIRT_LENGTH, REFERENCE_TEE_CHEST, REFERENCE_TEE_LENGTH, buildReferenceGeometry, referenceSweatshirt, referenceTee } from './reference-tee';
+import { REFERENCE_HOODIE_CHEST, REFERENCE_HOODIE_LENGTH, referenceHoodie, REFERENCE_SWEATSHIRT_CHEST, REFERENCE_SWEATSHIRT_LENGTH, REFERENCE_TEE_CHEST, REFERENCE_TEE_LENGTH, buildReferenceGeometry, referenceSweatshirt, referenceTee } from './reference-tee';
 import { applyFabricDetail, applyHeather, applyWash } from './fabric-detail';
 import type { CutPlan, PlanLabel, PlanPath, PlanPiece, Point } from './types';
 import { bezier, boundsOf, centroid, mirrorX, pieceColor, polygonArea, polylineLength, rotatePoints, translatePoints } from './geom';
@@ -10,7 +10,7 @@ import { createPhysicalMaterial } from './materials';
 import { cachedMeshRegion, cavityShade, densify, distToSegs, meshRegion, pointInPolygon, roundProfile, segsOf, smoothstep, type RegionMesh } from './garmentMesh';
 import { createInkMaterial, createPanelTexture, type ArtworkLayer, type PanelId, type PanelTexture, type PrintPanel } from './artwork';
 
-export type GarmentId = 'tshirt' | 'hoodie' | 'sweatshirt' | 'trousers' | 'skirt' | 'tote';
+export type GarmentId = 'tshirt' | 'hoodie' | 'zipHoodie' | 'sweatshirt' | 'trousers' | 'skirt' | 'tote';
 
 export interface GarmentTemplate {
   id: GarmentId;
@@ -25,6 +25,7 @@ export interface GarmentTemplate {
 export const GARMENT_TEMPLATES: GarmentTemplate[] = [
   { id: 'tshirt', name: 'Tričko', description: 'Tričko s okrúhlym výstrihom a všitými rukávmi.', pieces: ['Predný diel', 'Zadný diel', 'Rukáv ×2', 'Lemovka výstrihu – predná', 'Lemovka výstrihu – zadná'], hasSleeves: true },
   { id: 'hoodie', name: 'Mikina s kapucňou', description: 'Mikina cez hlavu s dvojdielnou kapucňou a klokaním vreckom.', pieces: ['Predný diel', 'Zadný diel', 'Rukáv ×2', 'Kapucňa ×2', 'Vrecko', 'Manžeta ×2', 'Pás'], hasSleeves: true },
+  { id: 'zipHoodie', name: 'Mikina na zips s kapucňou', description: 'Oversize mikina na zips s kapucňou, kapsami a rebrovanými lemovkami.', pieces: ['Predný diel (rozparok na zips)', 'Zadný diel', 'Rukáv ×2', 'Kapucňa ×2', 'Vrecko', 'Manžeta ×2', 'Pás', 'Zips'], hasSleeves: true },
   { id: 'sweatshirt', name: 'Mikina bez kapucne (crewneck)', description: 'Oversize mikina s okrúhlym výstrihom, spusteným ramenom a rebrovanými lemovkami.', pieces: ['Predný diel', 'Zadný diel', 'Rukáv ×2', 'Lemovka výstrihu – predná', 'Lemovka výstrihu – zadná', 'Manžeta ×2', 'Pás'], hasSleeves: true },
   { id: 'trousers', name: 'Nohavice', description: 'Nohavice s rovnými nohavicami a pásom.', pieces: ['Predná nohavica ×2', 'Zadná nohavica ×2', 'Pás'], hasSleeves: false },
   { id: 'skirt', name: 'A-línia sukňa', description: 'Rozšírená sukňa v tvare A s pásom.', pieces: ['Predný diel', 'Zadný diel', 'Pás'], hasSleeves: false },
@@ -79,7 +80,7 @@ export function defaultGarmentParams(garment: GarmentId = 'tshirt'): GarmentPara
     garment,
     size: 'M',
     fit: 'regular',
-    sleeve: garment === 'hoodie' || garment === 'sweatshirt' ? 'long' : 'short',
+    sleeve: garment === 'hoodie' || garment === 'zipHoodie' || garment === 'sweatshirt' ? 'long' : 'short',
     seamAllowanceMm: 10,
     hemAllowanceMm: garment === 'tote' ? 30 : 25,
     lengthAdjustMm: 0,
@@ -386,7 +387,7 @@ function draftTshirt(M: Measures, sleeve: SleeveId): { pieces: DraftPiece[]; inf
 /** Cut of the hooded and crewneck sweatshirts; the cut plan and the 3D form read the same numbers. */
 const SWEAT_CUT = { extraEase: 80, lengthExtra: 70, dropShoulder: 22, sleeveFull: 1.12, sleeveExtra: 70, frontNeckExtra: 15, hemBand: 60, cuff: 70 };
 
-function draftHoodie(M: Measures, crew = false): { pieces: DraftPiece[]; info: Record<string, string> } {
+function draftHoodie(M: Measures, crew = false, zip = false): { pieces: DraftPiece[]; info: Record<string, string> } {
   const bandH = SWEAT_CUT.hemBand;
   const cuffH = SWEAT_CUT.cuff;
   const t = draftTop(M, { ...SWEAT_CUT, sleeve: 'long' });
@@ -446,6 +447,14 @@ function draftHoodie(M: Measures, crew = false): { pieces: DraftPiece[]; info: R
     return {
       pieces: [t.front, t.back, t.sleeve, ...bands, cuff, band],
       info: { 'Obvod hrudníka (hotový)': `${Math.round(t.dims.chest)} mm`, 'Dĺžka trupu': `${Math.round(t.dims.length)} mm`, 'Dĺžka rukáva': `${Math.round(t.dims.sleeveLen)} mm` },
+    };
+  }
+  if (zip) {
+    t.front.name = 'Predný diel (rozparok na zips)';
+    const zipLen = Math.round(t.dims.length - 40);
+    return {
+      pieces: [t.front, t.back, t.sleeve, hood, pocket, cuff, band],
+      info: { 'Obvod hrudníka (hotový)': `${Math.round(t.dims.chest)} mm`, 'Dĺžka trupu': `${Math.round(t.dims.length)} mm`, 'Dĺžka rukáva': `${Math.round(t.dims.sleeveLen)} mm`, 'Zips (celý, deliteľný)': `${zipLen} mm` },
     };
   }
   return {
@@ -621,6 +630,8 @@ function draftAll(p: GarmentParams) {
   switch (p.garment) {
     case 'hoodie':
       return draftHoodie(M);
+    case 'zipHoodie':
+      return draftHoodie(M, false, true);
     case 'sweatshirt':
       return draftHoodie(M, true);
     case 'trousers':
@@ -642,7 +653,7 @@ const PANEL_NAME: Record<PanelId, string> = { front: 'Predný diel', back: 'Zadn
 
 /** Garments that support print artwork. */
 export function garmentSupportsArtwork(garment: unknown): boolean {
-  return garment === 'tshirt' || garment === 'hoodie' || garment === 'sweatshirt' || garment === 'tote' || garment === undefined;
+  return garment === 'tshirt' || garment === 'hoodie' || garment === 'zipHoodie' || garment === 'sweatshirt' || garment === 'tote' || garment === undefined;
 }
 
 /** Printable panels of the garment in their drafting frames (mm, y down). */
@@ -666,7 +677,7 @@ export function getPrintPanels(params: GarmentParams): PrintPanel[] {
           { id: 'top', label: 'Hore', x: cx, y: sb.minY + H * 0.22, width: Math.round(W * 0.5) },
         ];
       } else if (id === 'front') {
-        const hood = p.garment === 'hoodie' || p.garment === 'sweatshirt';
+        const hood = p.garment === 'hoodie' || p.garment === 'zipHoodie' || p.garment === 'sweatshirt';
         presets = [
           { id: 'center-chest', label: 'Stred hrude', x: 0, y: H * (hood ? 0.3 : 0.34), width: Math.round(Math.min(300, W * 0.55)) },
           { id: 'left-chest', label: 'Ľavá hruď', x: W * 0.2, y: H * 0.24, width: 90 },
@@ -2121,22 +2132,26 @@ function buildTote(group: THREE.Group, p: GarmentParams, mat: THREE.Material): M
  * Catalogue T-shirt built from the reference tee mesh. Size follows the drafted chest and body length;
  * print panels are mapped through the mesh's own flat-pattern UVs.
  */
-function buildReferenceTop(group: THREE.Group, p: GarmentParams, mat: THREE.MeshPhysicalMaterial, model: 'tee' | 'sweatshirt' = 'tee'): MeshPrintSurface[] | null {
-  const sweat = model === 'sweatshirt';
-  const ref = sweat ? referenceSweatshirt() : referenceTee();
+function buildReferenceTop(group: THREE.Group, p: GarmentParams, mat: THREE.MeshPhysicalMaterial, model: 'tee' | 'sweatshirt' | 'hoodie' = 'tee'): MeshPrintSurface[] | null {
+  const ref = model === 'hoodie' ? referenceHoodie() : model === 'sweatshirt' ? referenceSweatshirt() : referenceTee();
   if (!ref) return null;
-  const t = sweat
+  const heavy = model !== 'tee';
+  const t = heavy
     ? draftTop(measures(p), { ...SWEAT_CUT, sleeve: 'long' })
     : draftTop(measures(p), { extraEase: 0, lengthExtra: 0, sleeve: 'short', frontNeckExtra: 0, hemBand: 0, cuff: 0 });
-  const sx = THREE.MathUtils.clamp(t.dims.chest / (sweat ? REFERENCE_SWEATSHIRT_CHEST : REFERENCE_TEE_CHEST), 0.6, 1.5);
-  const sy = THREE.MathUtils.clamp(t.dims.length / (sweat ? REFERENCE_SWEATSHIRT_LENGTH : REFERENCE_TEE_LENGTH), 0.7, 1.4);
-  const built = buildReferenceGeometry(ref, sx, sy, (n) => marketingShade(n));
+  const chest = model === 'hoodie' ? REFERENCE_HOODIE_CHEST : model === 'sweatshirt' ? REFERENCE_SWEATSHIRT_CHEST : REFERENCE_TEE_CHEST;
+  const length = model === 'hoodie' ? REFERENCE_HOODIE_LENGTH : model === 'sweatshirt' ? REFERENCE_SWEATSHIRT_LENGTH : REFERENCE_TEE_LENGTH;
+  const sx = THREE.MathUtils.clamp(t.dims.chest / chest, 0.6, 1.5);
+  const sy = THREE.MathUtils.clamp(t.dims.length / length, 0.7, 1.4);
+  const built = buildReferenceGeometry(ref, sx, sy, (n) => marketingShade(n), p.garment === 'zipHoodie');
   mat.side = THREE.DoubleSide;
   addMesh(group, built.geometry, mat);
   if (built.label) {
     const label = new THREE.MeshPhysicalMaterial({ color: 0xece8dc, roughness: 0.8, sheen: 0.6, side: THREE.DoubleSide });
     addMesh(group, built.label, label);
   }
+  if (built.zipTape) addMesh(group, built.zipTape, new THREE.MeshPhysicalMaterial({ color: 0x2c2c2f, roughness: 0.8, sheen: 0.4, side: THREE.DoubleSide }));
+  if (built.zipTeeth) addMesh(group, built.zipTeeth, new THREE.MeshPhysicalMaterial({ color: 0xc9c9ce, metalness: 0.9, roughness: 0.32, side: THREE.DoubleSide }));
   return built.surfaces.map((s) => ({ panel: s.panel as PanelId, geo: built.geometry, px: s.px, py: s.py, tris: s.tris }));
 }
 
@@ -2207,8 +2222,11 @@ export function buildGarmentObject(params: GarmentParams, materialId: string, op
   let surfaces: MeshPrintSurface[] = [];
   switch (p.garment) {
     case 'hoodie':
-      surfaces = buildTop(group, p, mat, true, !!options.hanger, options.hangerFinish ?? 'white');
+    case 'zipHoodie': {
+      const reference = marketing && options.referenceForm !== false ? buildReferenceTop(group, p, mat, 'hoodie') : null;
+      surfaces = reference ?? buildTop(group, p, mat, true, !!options.hanger, options.hangerFinish ?? 'white');
       break;
+    }
     case 'sweatshirt': {
       const reference = marketing && options.referenceForm !== false ? buildReferenceTop(group, p, mat, 'sweatshirt') : null;
       surfaces = reference ?? buildTop(group, p, mat, true, !!options.hanger, options.hangerFinish ?? 'white');

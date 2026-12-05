@@ -15,7 +15,7 @@ export interface ReferenceTee {
   py: Float32Array;
   /** 0 none, 1 front, 2 back, 3 sleeveL (+x), 4 sleeveR (-x), 5 neckF, 6 neckB */
   panel: Uint8Array;
-  /** 0 body, 1 rib collar, 2 label */
+  /** 0 body, 1 rib trim, 2 label, 3 zipper tape, 4 bridge across the front opening (pullover only), 5 zipper teeth */
   part: Uint8Array;
   index: Uint16Array | Uint32Array;
 }
@@ -26,16 +26,20 @@ export const REFERENCE_TEE_LENGTH = 661;
 /** The same for the reference crewneck sweatshirt (front piece 655 x 627 mm). */
 export const REFERENCE_SWEATSHIRT_CHEST = 1309;
 export const REFERENCE_SWEATSHIRT_LENGTH = 627;
+/** The same for the reference zip-up hoodie (front halves together 629 x 612 mm). */
+export const REFERENCE_HOODIE_CHEST = 1258;
+export const REFERENCE_HOODIE_LENGTH = 612;
 
 export const REFERENCE_PANELS = [null, 'front', 'back', 'sleeveL', 'sleeveR', 'neckF', 'neckB'] as const;
 
-export type ReferenceModelId = 'tee' | 'sweatshirt';
-const FILES: Record<ReferenceModelId, string> = { tee: 'reference-tee.bin', sweatshirt: 'reference-sweatshirt.bin' };
+export type ReferenceModelId = 'tee' | 'sweatshirt' | 'hoodie';
+const FILES: Record<ReferenceModelId, string> = { tee: 'reference-tee.bin', sweatshirt: 'reference-sweatshirt.bin', hoodie: 'reference-hoodie.bin' };
 const models: Partial<Record<ReferenceModelId, ReferenceTee>> = {};
 const pending: Partial<Record<ReferenceModelId, Promise<ReferenceTee | null>>> = {};
 
 export function referenceTee(): ReferenceTee | null { return models.tee ?? null; }
 export function referenceSweatshirt(): ReferenceTee | null { return models.sweatshirt ?? null; }
+export function referenceHoodie(): ReferenceTee | null { return models.hoodie ?? null; }
 
 /** Decode the binary asset (see the converter for the layout). */
 export function parseReferenceTee(buffer: ArrayBuffer): ReferenceTee {
@@ -85,6 +89,7 @@ export function loadReferenceModel(id: ReferenceModelId, url?: string): Promise<
 }
 
 export function loadReferenceTee(url?: string): Promise<ReferenceTee | null> { return loadReferenceModel('tee', url); }
+export function loadReferenceHoodie(url?: string): Promise<ReferenceTee | null> { return loadReferenceModel('hoodie', url); }
 export function loadReferenceSweatshirt(url?: string): Promise<ReferenceTee | null> { return loadReferenceModel('sweatshirt', url); }
 
 export interface ReferenceTeeBuild {
@@ -92,6 +97,9 @@ export interface ReferenceTeeBuild {
   geometry: THREE.BufferGeometry;
   /** Neck label, shares the vertex buffers. */
   label: THREE.BufferGeometry | null;
+  /** Zipper tape and teeth (zip variant only). */
+  zipTape: THREE.BufferGeometry | null;
+  zipTeeth: THREE.BufferGeometry | null;
   surfaces: { panel: (typeof REFERENCE_PANELS)[number] & string; px: Float32Array; py: Float32Array; tris: number[] }[];
 }
 
@@ -99,7 +107,7 @@ export interface ReferenceTeeBuild {
  * Scaled copy of the reference mesh. `sx` scales width and depth, `sy` height; `shade` bakes the
  * vertex colour (lighting falloff and fold occlusion) from the final normal.
  */
-export function buildReferenceGeometry(ref: ReferenceTee, sx: number, sy: number, shade: (n: THREE.Vector3) => number): ReferenceTeeBuild {
+export function buildReferenceGeometry(ref: ReferenceTee, sx: number, sy: number, shade: (n: THREE.Vector3) => number, zip = false): ReferenceTeeBuild {
   const n = ref.count;
   const position = new Float32Array(n * 3);
   const normal = new Float32Array(n * 3);
@@ -142,10 +150,15 @@ export function buildReferenceGeometry(ref: ReferenceTee, sx: number, sy: number
   }
   const body: number[] = [];
   const label: number[] = [];
+  const tape: number[] = [];
+  const teeth: number[] = [];
   const bucket = new Map<number, number[]>();
   for (let t = 0; t < ref.index.length; t += 3) {
     const a = ref.index[t], b = ref.index[t + 1], c = ref.index[t + 2];
-    (ref.part[a] === 2 ? label : body).push(a, b, c);
+    const part = ref.part[a];
+    if (part === 3 || part === 5) { if (zip) (part === 3 ? tape : teeth).push(a, b, c); continue; }
+    if (part === 4 && zip) continue; // the zipper closes the opening instead of the bridge
+    (part === 2 ? label : body).push(a, b, c);
     const panel = ref.panel[a];
     if (panel && panel === ref.panel[b] && panel === ref.panel[c]) {
       const list = bucket.get(panel) ?? [];
@@ -167,6 +180,13 @@ export function buildReferenceGeometry(ref: ReferenceTee, sx: number, sy: number
     labelGeo.setAttribute('color', new THREE.BufferAttribute(new Float32Array(n * 4).fill(1), 4));
     labelGeo.setIndex(new THREE.BufferAttribute(Uint32Array.from(label), 1));
   }
+  const sub = (list: number[]) => {
+    if (!list.length) return null;
+    const g = new THREE.BufferGeometry();
+    for (const name of ['position', 'normal', 'uv'] as const) g.setAttribute(name, geometry.getAttribute(name));
+    g.setIndex(new THREE.BufferAttribute(Uint32Array.from(list), 1));
+    return g;
+  };
   const surfaces = [...bucket.entries()].map(([panel, tris]) => ({ panel: REFERENCE_PANELS[panel] as never, px, py, tris }));
-  return { geometry, label: labelGeo, surfaces };
+  return { geometry, label: labelGeo, zipTape: sub(tape), zipTeeth: sub(teeth), surfaces };
 }
