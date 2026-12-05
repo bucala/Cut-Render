@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { hangerHeight, hangerDepth, settleCloth, type ClothPanel, type ClothSupport } from './cloth-drape';
 import { cornerRounder, lockstitchGeometry, sleeveSideClearance, weldClosedSeams } from './garment-finishing';
+import { relaxWrinkles } from './fabric-wrinkle';
 import { applyFabricDetail, applyHeather, applyWash } from './fabric-detail';
 import type { CutPlan, PlanLabel, PlanPath, PlanPiece, Point } from './types';
 import { bezier, boundsOf, centroid, mirrorX, pieceColor, polygonArea, polylineLength, rotatePoints, translatePoints } from './geom';
@@ -893,6 +894,8 @@ let FOLD_K = 1;
 let VOLUME_K = 1;
 /** Catalogue build: sleeves held out, no gravity settle, so the garment keeps its full, smooth shape. */
 let MARKETING = false;
+/** Share of the analytic catalogue folds kept as the seed for the buckling simulation (1 = old look). */
+let WRINKLE_SEED = 0.4;
 
 /** Print surface on a pattern-built mesh: every vertex carries its panel coordinates (mm). */
 interface MeshPrintSurface {
@@ -1515,7 +1518,8 @@ function buildTop(group: THREE.Group, p: GarmentParams, mat: THREE.Material, hoo
     roll: 38,
     profile: (q) => 1 - 0.25 * Math.min(1, Math.max(0, (q.y - ad) / (yBot - ad))),
     fold: (q, back) => {
-      if (MARKETING) return marketingFold(q, back, inBodyOf(q, back));
+      // The analytic field only seeds the folds; the wrinkle relaxation below grows the real ones.
+      if (MARKETING) return marketingFold(q, back, inBodyOf(q, back)) * WRINKLE_SEED;
       const inBody = pointInPolygon(q.x, q.y, back ? bodyPolyB : bodyPolyF);
       if (inBody) {
         const phase = back ? 1.1 : 0;
@@ -1732,11 +1736,25 @@ function buildTop(group: THREE.Group, p: GarmentParams, mat: THREE.Material, hoo
 
   const slope = (SP.y - shoulderR[0].y) / (SP.x - nw) + SHOULDER_DROP;
   const support = { top: spec.topW / 1000, neckWidth: nw / 1000, halfWidth: Math.min(SP.x / 1000 - 0.05, 0.205), slope };
-  const settled = MARKETING ? { displacement: () => new THREE.Vector3(), particles: 0, constraints: 0 } : settleCloth(cloth, support);
+  const settled = MARKETING && FOLD_K > 0 ? relaxWrinkles(cloth.map((c, i) => ({ geometry: c.geometry, draft: layers[i].mesh.pts, sewn: c.sewn, pinned: c.pinned })), {
+    excess: (m, d, k) => {
+      const back = k === 1;
+      const low = smoothstep(ad - 40, yBot - 40, m.y);
+      const rib = hemBand ? 1 - smoothstep(hemY - 60, hemY, m.y) : 1;
+      if (inBodyOf(m, back)) {
+        // Loose body: surplus width gathers into vertical folds toward the hem, a little height
+        // gathers above it, and the armhole drags diagonal folds across the chest.
+        const arm = Math.exp(-((distToSegs(m.x, m.y, armSegs) / 55) ** 2));
+        return FOLD_K * ((0.012 + 0.05 * low * rib) * d.x * d.x + 0.006 * low * d.y * d.y + 0.03 * arm);
+      }
+      const [, yl] = sleeveLocal(m);
+      return FOLD_K * (0.018 + 0.022 * smoothstep(0, sLen, yl));
+    },
+  }) : MARKETING ? { displacement: () => new THREE.Vector3(), particles: 0, constraints: 0 } : settleCloth(cloth, support);
   const shells = new Set(cloth.map((c) => c.geometry));
   const vertex = new THREE.Vector3();
   group.updateMatrixWorld(true);
-  if (!MARKETING) group.traverse((o) => {
+  group.traverse((o) => {
     const mesh = o as THREE.Mesh;
     if (!mesh.isMesh) return;
     const geo = mesh.geometry;
@@ -1774,7 +1792,7 @@ function buildTop(group: THREE.Group, p: GarmentParams, mat: THREE.Material, hoo
     }
     colors.needsUpdate = true;
   }
-  group.userData.cloth = { particles: settled.particles, constraints: settled.constraints, seamPairs };
+  group.userData.cloth = { particles: settled.particles, constraints: settled.constraints, seamPairs, peak: 'peak' in settled ? settled.peak : 0 };
   if (hanger) addHanger(group, support, finish);
   return surfaces;
 }

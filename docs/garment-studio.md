@@ -105,6 +105,21 @@ Studio Render sa počíta samostatne v rozlíšení 3840 × 2160.
   v nových projektoch, ktoré ešte nemajú vlastné nastavenie.
 - Nové predvoľby umiestnenia: spodok vpredu / vzadu, lem rukáva, predný a zadný golier.
 
+## Záhyby v marketingovom zobrazení
+
+Analytické katalógové záhyby (sínusovky a tri hrebene) slúžia už len ako 40 % semienko.
+Skutočné záhyby vznikajú v `engine/fabric-wrinkle.ts` vyboulením z tlaku: každá hrana
+dostane o niečo viac látky, než sa zmestí do tvaru (`excess` v `buildTop`). Vodorovné hrany
+v dolnej časti trupu dostávajú najviac (až ~6 %), takže vznikajú zvislé záhyby k lemu;
+okolo podpazušia ťahá diagonálne záhyby ďalšia zložka a rukávy majú všesmerové riasenie.
+Ťahové obmedzenia držia dĺžky hrán, slabá dotyčnicová pružina drží obrys a bi-harmonické
+tlmenie normálovej odchýlky určuje vlnovú dĺžku záhybov (približne 6 cm). Výsledok je
+deterministický (jediné semienko je hash indexu vrcholu), maximálna odchýlka je 14 mm
+a údolia dostávajú zapečené zatienenie. Stehy a lemy rukáva sa posúvajú s látkou.
+Posuvník „Vrásky látky“ škáluje množstvo prebytočnej látky; pri 0 % sa simulácia vynechá.
+Zostavenie marketingového trička je preto približne 1 s (predtým asi 0,2 s).
+Realistické zobrazenie (visiace na ramienku) sa nezmenilo.
+
 ## Látka a obmedzenia
 
 Predvolená normal mapa úpletu má 1024² pixelov na dlaždicu 128 mm, melír má 512² pixelov.
