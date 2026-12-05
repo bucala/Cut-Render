@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { hangerHeight, hangerDepth, settleCloth, type ClothPanel, type ClothSupport } from './cloth-drape';
 import { cornerRounder, lockstitchGeometry, sleeveSideClearance, weldClosedSeams } from './garment-finishing';
 import { relaxWrinkles } from './fabric-wrinkle';
+import { REFERENCE_TEE_CHEST, REFERENCE_TEE_LENGTH, buildReferenceGeometry, referenceTee } from './reference-tee';
 import { applyFabricDetail, applyHeather, applyWash } from './fabric-detail';
 import type { CutPlan, PlanLabel, PlanPath, PlanPiece, Point } from './types';
 import { bezier, boundsOf, centroid, mirrorX, pieceColor, polygonArea, polylineLength, rotatePoints, translatePoints } from './geom';
@@ -884,6 +885,8 @@ export interface GarmentObjectOptions {
   sheen?: number;
   /** garment-washed look: faded patches and worn flecks (0 = none, 1 = heavy) */
   wash?: number;
+  /** use the simulated reference tee as the catalogue form when it is loaded (short-sleeve T-shirt only) */
+  referenceForm?: boolean;
   /** 'marketing' fills the garment out like a ghost-mannequin catalogue shot, with calmer folds. */
   presentation?: 'realistic' | 'marketing';
 }
@@ -2086,6 +2089,27 @@ function buildTote(group: THREE.Group, p: GarmentParams, mat: THREE.Material): M
   return surfaces;
 }
 
+
+/**
+ * Catalogue T-shirt built from the reference tee mesh. Size follows the drafted chest and body length;
+ * print panels are mapped through the mesh's own flat-pattern UVs.
+ */
+function buildReferenceTop(group: THREE.Group, p: GarmentParams, mat: THREE.MeshPhysicalMaterial): MeshPrintSurface[] | null {
+  const ref = referenceTee();
+  if (!ref) return null;
+  const t = draftTop(measures(p), { extraEase: 0, lengthExtra: 0, sleeve: 'short', frontNeckExtra: 0, hemBand: 0, cuff: 0 });
+  const sx = THREE.MathUtils.clamp(t.dims.chest / REFERENCE_TEE_CHEST, 0.6, 1.5);
+  const sy = THREE.MathUtils.clamp(t.dims.length / REFERENCE_TEE_LENGTH, 0.7, 1.4);
+  const built = buildReferenceGeometry(ref, sx, sy, (n) => marketingShade(n));
+  mat.side = THREE.DoubleSide;
+  addMesh(group, built.geometry, mat);
+  if (built.label) {
+    const label = new THREE.MeshPhysicalMaterial({ color: 0xece8dc, roughness: 0.8, sheen: 0.6, side: THREE.DoubleSide });
+    addMesh(group, built.label, label);
+  }
+  return built.surfaces.map((s) => ({ panel: s.panel as PanelId, geo: built.geometry, px: s.px, py: s.py, tris: s.tris }));
+}
+
 /** Transparent overlay that carries a panel texture on a pattern-built garment mesh. */
 function meshPrintOverlay(s: MeshPrintSurface, tex: PanelTexture): THREE.Mesh {
   const pos = s.geo.getAttribute('position') as THREE.BufferAttribute;
@@ -2164,8 +2188,11 @@ export function buildGarmentObject(params: GarmentParams, materialId: string, op
     case 'tote':
       surfaces = buildTote(group, p, mat);
       break;
-    default:
-      surfaces = buildTop(group, p, mat, false, !!options.hanger, options.hangerFinish ?? 'white');
+    default: {
+      const reference = marketing && options.referenceForm !== false && p.garment === 'tshirt' && p.sleeve === 'short'
+        ? buildReferenceTop(group, p, mat) : null;
+      surfaces = reference ?? buildTop(group, p, mat, false, !!options.hanger, options.hangerFinish ?? 'white');
+    }
   }
   FOLD_K = 1;
   VOLUME_K = 1;

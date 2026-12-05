@@ -176,3 +176,7 @@ samotný exportovaný GLB stenu neobsahuje.
 Workspace zámerne vylučuje natívne build závislosti Windows v `pnpm-workspace.yaml`.
 Na lokálny build vo Windows treba balíky `@rollup/rollup-win32-x64-msvc`, `@esbuild/win32-x64`,
 `lightningcss-win32-x64-msvc` a `@tailwindcss/oxide-win32-x64-msvc` doplniť ručne do `node_modules`.
+
+## Referenčný strih trička (CLO3D)
+
+V katalógovom (marketing) zobrazení sa krátke tričko stavia z nasimulovanej CLO3D siete `public/models/reference-tee.bin` (1,3 MB; konverzia `scripts/reference-tee/convert.py` z OBJ). UV ostrovy sú strihové diely, takže potlač (predok, chrbát, rukávy, lemovka výstrihu) sa mapuje cez súradnice dielu. Sieť sa škáluje podľa obvodu hrude a dĺžky; strihový plán (rezanie) zostáva parametrický. Prepínač „Referenčný strih (CLO3D)“ je v Štúdiu pod Vzhľad; pri dlhom rukáve, mikine alebo nenačítanom súbore sa použije parametrický tvar.

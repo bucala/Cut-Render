@@ -13,7 +13,7 @@ import {
   useRecordProjectExport, getGetProjectsSummaryQueryKey, getGetRecentActivityQueryKey, type Project, type ExportFormat,
 } from '@workspace/api-client-react';
 import {
-  useViewer, generateParametricPlan, buildBoxObject, buildGarmentObject, buildPpfObject, generatePpfPlan, createSampleModel,
+  loadReferenceTee, useViewer, generateParametricPlan, buildBoxObject, buildGarmentObject, buildPpfObject, generatePpfPlan, createSampleModel,
   loadModelFile, saveModelFile, importModel, getMaterialsFor, BASE_PAINTS, BOX_STYLES, GARMENT_TEMPLATES, SIZES,
   exportPlan, exportGarmentGlb, ACCEPT_ATTRIBUTE, type Viewer, type ViewerStats, type CutPlan, type ImportedModel, type PpfResult, type ProgressInfo,
   type BoxParams, type GarmentParams, type PpfParams, type PlanExportFormat,
@@ -37,12 +37,12 @@ import {
 } from '@/lib/sk';
 import { cn } from '@/lib/utils';
 
-type RS = VisualizerSettings & { color: string | null; showPieces: boolean; wrinkles: number; hanger: boolean; hangerFinish: 'white' | 'birch'; knitSize: number; fabricStrength: number; sheen: number; gobo: boolean; goboPattern: 'leaves' | 'window'; presentation: 'realistic' | 'marketing'; wash: number; hdriIntensity: number; hdriRotation: number; backdropBrightness: number; backdropContrast: number; invertLight: boolean };
-const RS_DEFAULT: RS = { environment: 'studio', exposure: 1, pathTracing: true, maxSamples: 512, showGround: true, autoRotate: false, color: null, showPieces: true, wrinkles: 1, hanger: true, hangerFinish: 'white', knitSize: 0.8, fabricStrength: 0.65, sheen: 0.45, gobo: false, goboPattern: 'leaves', presentation: 'realistic', textures: true, normalMaps: true, roughness: null, metalness: null, shadowQuality: 'soft', wash: 0, hdriIntensity: 1, hdriRotation: 0, backdropBrightness: 1, backdropContrast: 1, invertLight: false };
+type RS = VisualizerSettings & { color: string | null; showPieces: boolean; wrinkles: number; hanger: boolean; hangerFinish: 'white' | 'birch'; knitSize: number; fabricStrength: number; sheen: number; gobo: boolean; goboPattern: 'leaves' | 'window'; presentation: 'realistic' | 'marketing'; wash: number; hdriIntensity: number; hdriRotation: number; backdropBrightness: number; backdropContrast: number; invertLight: boolean; referenceForm: boolean };
+const RS_DEFAULT: RS = { environment: 'studio', exposure: 1, pathTracing: true, maxSamples: 512, showGround: true, autoRotate: false, color: null, showPieces: true, wrinkles: 1, hanger: true, hangerFinish: 'white', knitSize: 0.8, fabricStrength: 0.65, sheen: 0.45, gobo: false, goboPattern: 'leaves', presentation: 'realistic', textures: true, normalMaps: true, roughness: null, metalness: null, shadowQuality: 'soft', wash: 0, hdriIntensity: 1, hdriRotation: 0, backdropBrightness: 1, backdropContrast: 1, invertLight: false, referenceForm: true };
 
 /** Studio look the user saved with "Uložiť ako predvolené"; applies to projects that have no look of their own. */
 const STUDIO_DEFAULTS_KEY = 'cut-render:studio-defaults';
-const STUDIO_DEFAULT_KEYS = ['environment', 'exposure', 'gobo', 'goboPattern', 'presentation', 'wash', 'hdriIntensity', 'hdriRotation', 'backdropBrightness', 'backdropContrast', 'invertLight', 'wrinkles', 'hanger', 'hangerFinish', 'knitSize', 'fabricStrength', 'sheen'] as const;
+const STUDIO_DEFAULT_KEYS = ['environment', 'exposure', 'gobo', 'goboPattern', 'presentation', 'wash', 'hdriIntensity', 'hdriRotation', 'backdropBrightness', 'backdropContrast', 'invertLight', 'referenceForm', 'wrinkles', 'hanger', 'hangerFinish', 'knitSize', 'fabricStrength', 'sheen'] as const;
 function loadStudioDefaults(): Partial<RS> {
   try {
     const raw = JSON.parse(localStorage.getItem(STUDIO_DEFAULTS_KEY) ?? '{}');
@@ -347,6 +347,9 @@ function Workspace({ project }: { project: Project }) {
     viewer?.setMaterialControls({ textures: rs.textures, normalMaps: rs.normalMaps, roughness: rs.roughness, metalness: rs.metalness });
   }, [viewer, rs.textures, rs.normalMaps, rs.roughness, rs.metalness]);
 
+  const [refReady, setRefReady] = useState(false);
+  useEffect(() => { let live = true; loadReferenceTee().then(() => { if (live) setRefReady(true); }).catch(() => { /* parametric fallback */ }); return () => { live = false; }; }, []);
+
   const framed = useRef(false);
   const artworkRef = useRef(artwork); artworkRef.current = artwork;
   const contentRef = useRef<Object3D | null>(null);
@@ -355,7 +358,7 @@ function Workspace({ project }: { project: Project }) {
     if (type === 'ppf' && !model) return;
     const timer = window.setTimeout(() => { try {
       const obj = type === 'packaging' ? buildBoxObject(params as unknown as BoxParams, materialId, { fold, color: rs.color })
-        : type === 'apparel' ? buildGarmentObject(params as unknown as GarmentParams, materialId, { color: rs.color, artwork: artworkRef.current, wrinkles: rs.wrinkles, hanger: rs.hanger, hangerFinish: rs.hangerFinish, knitSize: rs.knitSize, fabricStrength: rs.fabricStrength, sheen: rs.sheen, presentation: rs.presentation, wash: rs.wash })
+        : type === 'apparel' ? buildGarmentObject(params as unknown as GarmentParams, materialId, { color: rs.color, artwork: artworkRef.current, wrinkles: rs.wrinkles, hanger: rs.hanger, hangerFinish: rs.hangerFinish, knitSize: rs.knitSize, fabricStrength: rs.fabricStrength, sheen: rs.sheen, presentation: rs.presentation, wash: rs.wash, referenceForm: rs.referenceForm })
         : buildPpfObject(model!, ppf, params as unknown as PpfParams, materialId, { showPieces: rs.showPieces, color: rs.color });
       viewer.setContent(obj, { frame: !framed.current });
       contentRef.current = obj;
@@ -363,7 +366,7 @@ function Workspace({ project }: { project: Project }) {
     } catch (e) { setBuildErr(engineError(e)); } }, type === 'apparel' ? 120 : 0);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [viewer, type, paramsKey, materialId, rs.color, rs.showPieces, rs.wrinkles, rs.hanger, rs.hangerFinish, rs.knitSize, rs.fabricStrength, rs.sheen, rs.presentation, rs.wash, fold, model, ppf]);
+  }, [viewer, type, paramsKey, materialId, rs.color, rs.showPieces, rs.wrinkles, rs.hanger, rs.hangerFinish, rs.knitSize, rs.fabricStrength, rs.sheen, rs.presentation, rs.wash, rs.referenceForm, refReady, fold, model, ppf]);
 
   // redraw the print textures in place (no geometry rebuild) when layers change or images/fonts arrive
   const artworkKey = JSON.stringify(artwork);
@@ -598,7 +601,10 @@ function Workspace({ project }: { project: Project }) {
                       <button key={k} onClick={() => showView(k)} data-testid={`button-view-${k}`}
                         className="px-2.5 py-1.5 rounded bg-white/10 backdrop-blur text-xs text-white/85 hover:text-white hover:bg-white/20">{l}</button>
                     ))}
-                    {params.garment !== 'tote' && params.garment !== 'trousers' && params.garment !== 'skirt' && (
+                    {params.garment === 'tshirt' && params.sleeve === 'short' && rs.presentation === 'marketing' && (
+                    <label className="flex items-center justify-between text-sm">Referenčný strih (CLO3D)<Switch checked={rs.referenceForm} onCheckedChange={(v) => setR('referenceForm', v)} data-testid="switch-reference-form" /></label>
+                  )}
+                  {params.garment !== 'tote' && params.garment !== 'trousers' && params.garment !== 'skirt' && (
                       <button onClick={() => setR('hanger', !rs.hanger)} data-testid="button-hanger"
                         className={cn('px-2.5 py-1.5 rounded backdrop-blur text-xs hover:text-white', rs.hanger ? 'bg-sidebar-primary/70 text-white' : 'bg-white/10 text-white/85')}>Vešiak</button>
                     )}
