@@ -279,11 +279,11 @@ interface TopDraft {
   dims: { chest: number; length: number; armhole: number; shoulder: number; sleeveLen: number; bicep: number };
 }
 
-function draftTop(M: Measures, opts: { extraEase: number; lengthExtra: number; sleeve: SleeveId; frontNeckExtra: number; hemBand: number; cuff: number }): TopDraft {
+function draftTop(M: Measures, opts: { extraEase: number; lengthExtra: number; sleeve: SleeveId; frontNeckExtra: number; hemBand: number; cuff: number; dropShoulder?: number; sleeveFull?: number; sleeveExtra?: number }): TopDraft {
   const { m, sa, hem } = M;
   const C = m.chest + M.ease + opts.extraEase;
   const qw = C / 4;
-  const sh = m.shoulder / 2 + (M.ease > 150 ? 30 : M.ease > 60 ? 8 : 0);
+  const sh = m.shoulder / 2 + (M.ease > 150 ? 30 : M.ease > 60 ? 8 : 0) + (opts.dropShoulder ?? 0);
   const nw = m.neck / 6 + 12;
   const sd = 40;
   const ad = C / 8 + 95;
@@ -320,9 +320,9 @@ function draftTop(M: Measures, opts: { extraEase: number; lengthExtra: number; s
   back.print = ['back'];
 
   // Sleeve
-  const bw = C * 0.36;
+  const bw = C * 0.36 * (opts.sleeveFull ?? 1);
   const ch = (ad - sd) * 0.62;
-  const longLen = m.sleeveLength - (sh - m.shoulder / 2) - opts.cuff;
+  const longLen = m.sleeveLength - (sh - m.shoulder / 2) - opts.cuff + (opts.sleeveExtra ?? 0);
   const sleeveLen = opts.sleeve === 'long' ? longLen : Math.max(ch + 70, 210 + M.ease * 0.2);
   const hw = opts.sleeve === 'long' ? (opts.cuff > 0 ? bw * 0.62 : bw * 0.55) : bw * 0.86;
   const capL = [{ x: -bw / 2, y: ch }, ...bezier({ x: -bw / 2, y: ch }, { x: -bw * 0.3, y: ch * 0.88 }, { x: -bw * 0.2, y: 0 }, { x: 0, y: 0 }, 12)];
@@ -1260,8 +1260,11 @@ function buildTop(group: THREE.Group, p: GarmentParams, mat: THREE.Material, hoo
   const cuffH = hoodie ? 70 : 0;
   const longSleeve = hoodie || p.sleeve === 'long';
   const t = draftTop(M, {
-    extraEase: hoodie ? 60 : 0,
-    lengthExtra: hoodie ? 40 : 0,
+    extraEase: hoodie ? 80 : 0,
+    lengthExtra: hoodie ? 70 : 0,
+    dropShoulder: hoodie ? 22 : 0,
+    sleeveFull: hoodie ? 1.12 : 1,
+    sleeveExtra: hoodie ? 70 : 0,
     sleeve: hoodie ? 'long' : p.sleeve,
     frontNeckExtra: hoodie ? 15 : 0,
     hemBand,
@@ -1380,7 +1383,7 @@ function buildTop(group: THREE.Group, p: GarmentParams, mat: THREE.Material, hoo
   if (cuffH) for (let i = 0; i <= 8; i++) sleeveHemR.push(warp((hw2 * i) / 8, sLen));
   const sleeveOut = concat(foldR, endR, underR);
 
-  const bandHalf = corner.x * 0.85;
+  const bandHalf = corner.x * (hoodie ? 0.9 : 0.85);
   const bandSideR: Point[] = [corner, { x: bandHalf, y: hemY + hemBand }];
   const bottom: Point[] = hemBand ? [corner, { x: bandHalf, y: hemY + hemBand }, { x: 0, y: hemY + hemBand }, { x: -bandHalf, y: hemY + hemBand }, mirP(corner)] : hemPts;
 
@@ -1485,7 +1488,7 @@ function buildTop(group: THREE.Group, p: GarmentParams, mat: THREE.Material, hoo
     const [xl, yl] = sleeveLocal(q);
     const half = sleeveHalf(yl);
     // Flat where it is sewn to the body side (as deep as the armhole there), rounder toward the hem.
-    const ratio = 0.45 + 0.3 * smoothstep(ch * 0.5, ch + 150, yl);
+    const ratio = (hoodie ? 0.34 : 0.45) + (hoodie ? 0.2 : 0.3) * smoothstep(ch * 0.5, ch + 150, yl);
     const arc = ellipseArcAt(ratio, (2 * xl) / half - 1);
     const ra = half / (2 * arc.quarter);
     const th = arc.angle;
@@ -1748,9 +1751,20 @@ function buildTop(group: THREE.Group, p: GarmentParams, mat: THREE.Material, hoo
         // Loose body: surplus width gathers into vertical folds toward the hem, a little height
         // gathers above it, and the armhole drags diagonal folds across the chest.
         const arm = Math.exp(-((distToSegs(m.x, m.y, armSegs) / 55) ** 2));
+        if (hoodie) {
+          // Blouson over the rib band: the surplus gathers just above it; the chest stays calm.
+          const above = smoothstep(hemY - 190, hemY - 20, m.y) * rib;
+          return FOLD_K * ((0.008 + 0.075 * above) * d.x * d.x + 0.004 * low * d.y * d.y + 0.014 * arm);
+        }
         return FOLD_K * ((0.012 + 0.05 * low * rib) * d.x * d.x + 0.006 * low * d.y * d.y + 0.03 * arm);
       }
       const [, yl] = sleeveLocal(m);
+      if (hoodie) {
+        // Long sleeve: the forearm bunches into short transverse folds above the rib cuff.
+        const along = d.x * dX + d.y * dY;
+        const cuffZone = smoothstep(0.45 * sLen, sLen, yl);
+        return FOLD_K * (0.01 + 0.012 * smoothstep(0, sLen, yl) + 0.075 * cuffZone * along * along);
+      }
       return FOLD_K * (0.018 + 0.022 * smoothstep(0, sLen, yl));
     },
   }) : MARKETING ? { displacement: () => new THREE.Vector3(), particles: 0, constraints: 0 } : settleCloth(cloth, support);
