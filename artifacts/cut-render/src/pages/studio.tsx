@@ -38,7 +38,7 @@ import {
 import { cn } from '@/lib/utils';
 
 type RS = VisualizerSettings & { color: string | null; showPieces: boolean; wrinkles: number; hanger: boolean; hangerFinish: 'white' | 'birch'; knitSize: number; fabricStrength: number; sheen: number; gobo: boolean; goboPattern: 'leaves' | 'window'; presentation: 'realistic' | 'marketing'; wash: number; hdriIntensity: number; hdriRotation: number; backdropBrightness: number; backdropContrast: number; invertLight: boolean; referenceForm: boolean };
-const RS_DEFAULT: RS = { environment: 'studio', exposure: 1, pathTracing: true, maxSamples: 512, showGround: true, autoRotate: false, color: null, showPieces: true, wrinkles: 1, hanger: true, hangerFinish: 'white', knitSize: 0.8, fabricStrength: 0.65, sheen: 0.45, gobo: false, goboPattern: 'leaves', presentation: 'realistic', textures: true, normalMaps: true, roughness: null, metalness: null, shadowQuality: 'soft', wash: 0, hdriIntensity: 1, hdriRotation: 0, backdropBrightness: 1, backdropContrast: 1, invertLight: false, referenceForm: true };
+const RS_DEFAULT: RS = { environment: 'studio', exposure: 1, pathTracing: true, maxSamples: 512, showGround: true, autoRotate: false, color: null, showPieces: true, wrinkles: 1, hanger: true, hangerFinish: 'white', knitSize: 0.8, fabricStrength: 0.65, sheen: 0.45, gobo: false, goboPattern: 'leaves', presentation: 'marketing', textures: true, normalMaps: true, roughness: null, metalness: null, shadowQuality: 'soft', wash: 0, hdriIntensity: 1, hdriRotation: 0, backdropBrightness: 1, backdropContrast: 1, invertLight: false, referenceForm: true };
 
 /** Studio look the user saved with "Uložiť ako predvolené"; applies to projects that have no look of their own. */
 const STUDIO_DEFAULTS_KEY = 'cut-render:studio-defaults';
